@@ -1,6 +1,7 @@
 const petConstants = require('./petConstants')
 const { getPetPortrait } = require('./petPortrait')
 const personalityConfig = require('./personalityConfig')
+const { accountScope } = require('./userSession')
 const stageNames = { BABY: '幼年', YOUTH: '少年', ADULT: '成年', PERFECT: '完美形态' }
 const habitOptions = {
   comfort: [['listen', '先陪一会儿'], ['suggest', '给一点建议']],
@@ -59,11 +60,12 @@ function displayPet(pet) {
 }
 
 function createWorkspace({ wx, getApp, cloudApi }) {
-  const owner = () => {
-    const app = getApp().globalData || {}
-    return app.currentOpenid || app.userInfo?.openid || app.userInfo?._openid || ''
+  const identity = () => getApp().globalData
+  const owns = (scope, account) => {
+    const data = identity()
+    return !!scope && scope === accountScope(data) && account === data?.userInfo
   }
-  const key = (id, pet) => 'forest:pet-chat:v1:' + id + ':' + pet
+  const key = (scope, pet) => 'forest:pet-chat:v2:' + JSON.stringify([scope, pet])
   const requestId = () => 'pc-' + Date.now() + '-' + Math.random().toString(36).slice(2)
   const errorText = error => typeof error === 'string' ? error : error?.message || '网络不可用'
   const readable = error => errorText(error).slice(0, 95)
@@ -79,7 +81,8 @@ function createWorkspace({ wx, getApp, cloudApi }) {
   const needsIntro = remote => !!remote?.growth && remote.growth.status !== 'started'
   const editingFailed = session => session.remote?.pending?.status === 'failed' &&
     session.remote.pending.id === session.editFailed ? session.remote.pending : null
-  const matches = (page, session) => page._pcOwner === owner() && page._pcCurrent === session && page._pcVisible &&
+  const ownsSession = (page, session) => page._pcSessions?.get(session.id) === session && owns(session.owner, session.account)
+  const matches = (page, session) => ownsSession(page, session) && page._pcCurrent === session && page._pcVisible &&
     page.data.mode === 'chat' && page.data.pcScreen === 'conversation' && !page.data.pcLoading && !page.data.pcUpgrade && !page.data.pcLoadError
 
   function persist(session) {
@@ -171,29 +174,24 @@ function createWorkspace({ wx, getApp, cloudApi }) {
 
   const methods = {
     async enterPetChat(hatchPetId, resume = false) {
-      const id = owner()
-      if (!id) {
-        this.pausePetChat()
-        this._pcOwner = ''
-        this._pcCurrent = null
-        return this.setData({ pcScreen: 'picker', pcPanel: '', pcPet: null, pcPets: [], pcNote: null, pcUpgrade: '', pcLoadError: '请先登录', pcLoading: false })
-      }
-      const changed = id !== this._pcOwner
-      if (changed) {
-        this.pausePetChat()
+      const global = identity()
+      const id = accountScope(global)
+      const account = global?.userInfo
+      if (!id || id !== this._pcOwner || account !== this._pcAccount) {
+        this.pausePetChat(true)
         this._pcOwner = id
+        this._pcAccount = account
         this._pcSessions = new Map()
-        this._pcCurrent = null
-        this.setData({ pcPet: null, pcPets: [], pcCanChoose: false, pcTurns: [], pcPanel: '', pcDraft: null, pcInput: '', pcStatus: '',
-          pcQueue: [], pcHeld: [], pcPending: [], pcNote: null, pcReady: false })
+        this.setData(defaults)
       }
+      if (!id) return this.setData({ pcLoadError: '请先登录' })
       const resumeId = resume && this.data.pcScreen === 'conversation' ? this._pcCurrent?.id : ''
       const focusedId = resume && this.data.pcScreen === 'picker' ? this.data.pcPets[this.data.pcPickerIndex]?.id : ''
       const preferred = typeof hatchPetId === 'string' && hatchPetId ? hatchPetId : ''
       if (!resumeId) this._pcCurrent = null
       this._pcVisible = true
       const load = this._pcListLoad = (this._pcListLoad || 0) + 1
-      const current = () => load === this._pcListLoad && this._pcVisible && owner() === id && this.data.mode === 'chat'
+      const current = () => load === this._pcListLoad && this._pcVisible && owns(id, account) && this.data.mode === 'chat'
       this.setData({ pcScreen: resumeId ? 'conversation' : 'picker', pcLoading: true, pcLoadError: '', pcUpgrade: '', pcPanel: '' })
       try {
         let items
@@ -213,7 +211,7 @@ function createWorkspace({ wx, getApp, cloudApi }) {
           }
         }
         const ready = pets.filter(eligible)
-        const selected = readLocal(id, 'selected').id
+        const selected = readLocal(id, null).id
         const index = pets.findIndex(pet => pet.id === (focusedId || selected))
         this.setData({ pcPets: pets, pcCanChoose: !!ready.length,
           pcPickerIndex: index >= 0 ? index : Math.max(0, pets.findIndex(eligible)), pcLoading: false })
@@ -297,7 +295,7 @@ function createWorkspace({ wx, getApp, cloudApi }) {
 
     pcPickerDot(e) { this.setData({ pcPickerIndex: Number(e.currentTarget.dataset.index) }) },
 
-    pausePetChat() {
+    pausePetChat(dispose = false) {
       this._pcVisible = false
       this.pcTouchCancel()
       this._pcDrag = null
@@ -311,17 +309,21 @@ function createWorkspace({ wx, getApp, cloudApi }) {
         session.poll = null
         session.batchStart = 0
         session.batchDeadline = 0
-        persist(session)
+        if (ownsSession(this, session)) persist(session)
+      }
+      if (dispose) {
+        this._pcSessions?.clear()
+        this._pcCurrent = null
       }
       if (this.data.pcAnimate || this.data.pcKeyboard) this.setData({ pcAnimate: false, pcKeyboard: 0 })
     },
 
     async _pcSelect(pet, fromHatch = false) {
       const id = this._pcOwner
-      if (!eligible(pet) || id !== owner()) return
+      if (!eligible(pet) || !owns(id, this._pcAccount)) return
       if (this.data.pcUpgrade) {
         this._pcCurrent = null
-        storeLocal(id, 'selected', { id: pet.id })
+        storeLocal(id, null, { id: pet.id })
         return this.setData({ pcScreen: 'picker', pcPet: pet, pcReady: false, pcAnimate: false, pcPanel: 'role', pcTab: 'profile', pcGrowth: false,
           pcDraft: null, pcNote: null, pcBondGrowth: null })
       }
@@ -338,7 +340,7 @@ function createWorkspace({ wx, getApp, cloudApi }) {
       let session = this._pcSessions.get(pet.id)
       if (!session) {
         const local = readLocal(id, pet.id)
-        session = { owner: id, id: pet.id, pet, input: local.input || '', queue: local.queue || [], held: local.held || [],
+        session = { owner: id, account: this._pcAccount, id: pet.id, pet, input: local.input || '', queue: local.queue || [], held: local.held || [],
           listening: !!local.listening, reviewQueue: !!local.reviewQueue, editFailed: local.editFailed || '',
           request: local.request || null, generation: local.generation }
         this._pcSessions.set(pet.id, session)
@@ -352,7 +354,7 @@ function createWorkspace({ wx, getApp, cloudApi }) {
         this._pcDrag = null
         this._pcScrollTop = 0
       }
-      storeLocal(id, 'selected', { id: pet.id })
+      storeLocal(id, null, { id: pet.id })
       this.setData({ pcScreen: 'conversation', pcPickerIndex: this.data.pcPets.findIndex(item => item.id === pet.id),
         ...(entering && { pcHeadCollapsed: false }), pcPanel: '', pcDraft: null, pcMeetAddress: '你', pcMeetCustom: '' })
       show(this, session, true)
@@ -368,9 +370,10 @@ function createWorkspace({ wx, getApp, cloudApi }) {
     },
 
     async _pcRefresh(session) {
+      if (!ownsSession(this, session)) return
       const version = session.changeVersion || 0
       const read = session.read = (session.read || 0) + 1
-      const current = () => owner() === session.owner && session.read === read && (session.changeVersion || 0) === version && !session.flight
+      const current = () => ownsSession(this, session) && session.read === read && (session.changeVersion || 0) === version && !session.flight
       let result
       try { result = await cloudApi.petChatGet({ pet_id: session.id, ...(session.request && { request_id: session.request.id }) }) }
       catch (error) { if (current()) throw error; return }
@@ -454,13 +457,13 @@ function createWorkspace({ wx, getApp, cloudApi }) {
       this.setData({ pcDraft: draft, pcPreview: this._pcPreview(draft), pcChangedFields: [], pcResetDraft: true, pcManual: {} })
     },
     async _pcChange(session, data) {
-      if (!session.remote || session.changing || session.unavailable) return false
+      if (!matches(this, session) || !session.remote || session.changing || session.unavailable) return false
       session.changing = true
       session.changeVersion = (session.changeVersion || 0) + 1
       if (matches(this, session)) this.setData({ pcSaving: true })
       try {
         const result = await cloudApi.petChatChange({ ...data, pet_id: session.id, generation: session.remote.generation })
-        if (owner() !== session.owner) return false
+        if (!ownsSession(this, session)) return false
         accept(session, result)
         session.error = ''
         if (data.action === 'clear') session.input = ''
@@ -534,7 +537,7 @@ function createWorkspace({ wx, getApp, cloudApi }) {
 
     pcInput(e) {
       const session = this._pcCurrent
-      if (!session) return
+      if (!session || !matches(this, session)) return
       session.input = e.detail.value
       this.setData({ pcInput: session.input })
       persist(session)
@@ -552,7 +555,7 @@ function createWorkspace({ wx, getApp, cloudApi }) {
     pcKeyboardClose() { if (this.data.pcKeyboard) this.setData({ pcKeyboard: 0 }) },
     pcToggleListen() {
       const session = this._pcCurrent
-      if (!session?.remote || session.unavailable) return
+      if (!session?.remote || !matches(this, session) || session.unavailable) return
       session.listening = !session.listening
       if (session.listening) {
         clearTimeout(session.timer)
@@ -572,7 +575,7 @@ function createWorkspace({ wx, getApp, cloudApi }) {
     pcSend() {
       const session = this._pcCurrent
       const text = session?.input.trim()
-      if (!session?.remote || needsIntro(session.remote) || session.unavailable) return
+      if (!session?.remote || !matches(this, session) || needsIntro(session.remote) || session.unavailable) return
       const editing = editingFailed(session)
       if (editing && !session.listening && !session.flight && !session.request && !session.changing) {
         return this._pcSendEdited(session, text)
@@ -645,7 +648,7 @@ function createWorkspace({ wx, getApp, cloudApi }) {
         const result = await cloudApi.petChatSend({ pet_id: session.id, generation, request_id: request.id,
           messages: request.messages, replace_id: request.replace, with_facts: request.withFacts, goal_id: request.goal,
           ...(session.remote.growth && { growth_v1: true }) })
-        if (owner() === session.owner && session.remote?.generation === generation) {
+        if (ownsSession(this, session) && session.remote?.generation === generation) {
           accept(session, result)
           if (matches(this, session) && result.settings.expression !== 'off' && result.turns.some(turn => turn.id === request.id)) {
             clearTimeout(session.reaction)
@@ -654,7 +657,7 @@ function createWorkspace({ wx, getApp, cloudApi }) {
           }
         }
       } catch (error) {
-        if (session.remote?.generation === generation) {
+        if (ownsSession(this, session) && session.remote?.generation === generation) {
           if (missingAction(error, 'petChatSend')) {
             session.unavailable = true
             session.error = upgradeMessage + ' 本次消息已留在本机。'
@@ -683,7 +686,7 @@ function createWorkspace({ wx, getApp, cloudApi }) {
     },
     pcRetry() {
       const session = this._pcCurrent
-      if (!session?.remote || session.unavailable || session.flight) return
+      if (!session?.remote || !matches(this, session) || session.unavailable || session.flight) return
       if (session.retryOriginal && session.request) return this._pcSendRequest(session)
       const pending = session.remote.pending
       if (pending?.status === 'failed') {
@@ -696,7 +699,7 @@ function createWorkspace({ wx, getApp, cloudApi }) {
     pcRevise() {
       const session = this._pcCurrent
       const pending = session?.remote?.pending
-      if (pending?.status !== 'failed' || session.flight || session.request || session.changing) return
+      if (pending?.status !== 'failed' || !matches(this, session) || session.flight || session.request || session.changing) return
       session.editFailed = pending.id
       session.error = ''
       persist(session)
@@ -705,14 +708,15 @@ function createWorkspace({ wx, getApp, cloudApi }) {
     pcForest() { wx.switchTab({ url: '/pages/pets/pets' }) },
     pcConfig() { wx.navigateTo({ url: '/pages/ai-config/ai-config' }) },
   }
-  return { methods, data: {
+  const defaults = {
     pcPets: [], pcCanChoose: false, pcScreen: 'picker', pcPickerIndex: 0, pcPet: null, pcTurns: [], pcPending: [], pcQueue: [], pcHeld: [], pcInput: '', pcListen: false,
     pcLoading: false, pcLoadError: '', pcUpgrade: '', pcReady: false, pcStatus: '', pcCanCheck: false, pcCanRetry: false, pcCanRevise: false,
     pcSending: false, pcNeedsConfig: false, pcAnimate: false, pcKeyboard: 0, pcHeadCollapsed: false, pcAnchor: '', pcPanel: '', pcTab: 'profile', pcMore: false, pcGrowth: false,
     pcSettings: null, pcDraft: null, pcPreview: '', pcBasicGroups: groups.slice(0, 4), pcMoreGroups: groups.slice(4), pcSaving: false,
     pcMeet: '', pcMeetAddress: '你', pcMeetCustom: '', pcFirstLine: '', pcBondGrowth: null, pcChangedFields: [], pcResetDraft: false, pcManual: {},
     pcNote: null, pcNoteInput: '', pcNoteSource: '',
-  } }
+  }
+  return { methods, data: defaults }
 }
 
 module.exports = { createWorkspace }

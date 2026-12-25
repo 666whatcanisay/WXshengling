@@ -1,0 +1,31 @@
+{
+  "name": "forest-mobile",
+  "version": "0.3.2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/build-mirror.cjs && node scripts/preview-mirror.cjs",
+    "build": "node scripts/build-mirror.cjs",
+    "android:sync": "npm run build && cap sync android",
+    "gateway:build": "node scripts/build-gateway.cjs",
+    "test": "node --test tests/*.test.cjs",
+    "preview:mirror": "node scripts/preview-mirror.cjs",
+    "dev:legacy": "vite --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@babel/runtime": "7.29.17",
+    "@capacitor/android": "8.6.3",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/core": "8.6.3",
+    "vue": "3.5.47",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.3",
+    "@morjs/cli": "1.0.114-beta.22",
+    "@morjs/plugin-compiler-web": "1.0.114-beta.22",
+    "@morjs/runtime-web": "1.0.114-beta.22",
+    "@vitejs/plugin-vue": "6.0.4",
+    "vite": "7.3.1"
+  }
+}

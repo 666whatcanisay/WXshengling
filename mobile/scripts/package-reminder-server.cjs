@@ -1,0 +1,6 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{spawnSync}=require('node:child_process'),{createHash}=require('node:crypto');
+const root=path.resolve(__dirname,'../..'),folder='E:/Forest-Operations/2026-12-24/android-reminders/server-bundle';fs.mkdirSync(folder,{recursive:true});
+for(const [source,dest]of [['mobile/notify-server/server.cjs','notify-server/server.cjs'],['mobile/reminders/rules.cjs','reminders/rules.cjs'],['mobile/deploy/forest-reminders.service','forest-reminders.service']]){const file=path.join(folder,dest);fs.mkdirSync(path.dirname(file),{recursive:true});fs.copyFileSync(path.join(root,source),file);}
+const ws=path.join(root,'mobile/node_modules/ws');assert.equal(JSON.parse(fs.readFileSync(path.join(ws,'package.json'))).version,'8.23.4');fs.cpSync(ws,path.join(folder,'node_modules/ws'),{recursive:true});
+const artifact=folder+'.tar.gz';const result=spawnSync('tar.exe',['-czf',artifact,'-C',folder,'notify-server','reminders','node_modules','forest-reminders.service'],{encoding:'utf8'});assert.equal(result.status,0,result.stderr);
+console.log(JSON.stringify({artifact,size:fs.statSync(artifact).size,sha256:createHash('sha256').update(fs.readFileSync(artifact)).digest('hex'),credentialsIncluded:false}));

@@ -639,6 +639,152 @@ test('fountain preserves hatch surplus and a retried confirmation never allocate
   assert.equal(env.rows.user_growth_pool[0].growth_pool, 505);
 });
 
+test('feedback keeps the original receipt and newer draft across response loss and restart', async t => {
+  const initial = seed();
+  initial.feedbacks = [];
+  const { env, app } = fixture(t, initial, { serialTransactions: true });
+  const { page } = require('./adjustment-client.cjs');
+  const storage = new Map(), calls = [];
+  let drop = true;
+  const api = { async submitFeedbackOnce(request) {
+    calls.push(structuredClone(request));
+    const reply = await app('submitFeedbackOnce', request, 'u');
+    return drop ? { id: reply.id } : reply;
+  } };
+  const open = () => {
+    const client = page(api, storage, 'feedback/feedback');
+    client.app.globalData.userInfo = { id: 'u', openid: 'owner' };
+    client.p.onShow();
+    return client;
+  };
+  const text = value => ({ detail: { value } });
+  const original = open();
+  original.p.onTitleInput(text('原反馈'));
+  original.p.onDescriptionInput(text('原内容'));
+  const sent = original.p.submitFeedback();
+  original.p.onDescriptionInput(text('等待期间的新编辑'));
+  await sent;
+  assert.equal(original.p.data.pendingTitle, '原反馈');
+  assert.equal(original.p.data.description, '等待期间的新编辑');
+  assert.equal(original.options.toasts.at(-1).icon, 'none');
+  assert.equal(env.rows.feedbacks.length, 1);
+  original.p.onUnload();
+
+  const reopened = open();
+  reopened.app.globalData.userInfo = { id: 'recreated', openid: 'owner' };
+  reopened.p.onShow();
+  assert.equal(reopened.p.data.pendingTitle, '');
+  assert.equal(reopened.p.data.description, '');
+  reopened.app.globalData.userInfo = { id: 'u', openid: 'owner' };
+  reopened.p.onShow();
+  assert.equal(reopened.p.data.pendingTitle, '原反馈');
+  assert.equal(reopened.p.data.description, '等待期间的新编辑');
+  drop = false;
+  await reopened.p.submitFeedback();
+  assert.deepEqual(calls[1], calls[0]);
+  assert.equal(env.rows.feedbacks.length, 1);
+  assert.equal(reopened.p.data.pendingTitle, '');
+  assert.equal(reopened.p.data.description, '等待期间的新编辑');
+  assert.equal(reopened.options.toasts.at(-1).icon, 'success');
+  assert.equal((await app('submitFeedbackOnce', { ...calls[0], title: '不同内容' }, 'u')).rejected, true);
+
+  reopened.options.storageFail = true;
+  await reopened.p.submitFeedback();
+  assert.equal(calls.length, 2);
+  assert.equal(reopened.p.data.description, '等待期间的新编辑');
+  const request = { ...calls[0], request_id: 'parallel-feedback' };
+  const parallel = await Promise.all([app('submitFeedbackOnce', request, 'u'), app('submitFeedbackOnce', request, 'u')]);
+  assert.ok(parallel.every(item => item.success === true && item.id === parallel[0].id));
+  assert.equal(env.rows.feedbacks.length, 2);
+  assert.equal((await app('submitFeedback', request, 'u')).success, true);
+});
+
+test('achievement unlocks use the current account streak and keep legacy records across concurrent reads', async t => {
+  const initial = seed();
+  initial.users[0].streak_days = 30;
+  initial.achievements = [{ _id: 'old-sign-in', _openid: 'owner', name: '初次打卡', created_at: now - 10000 }];
+  initial.checkins.push({ _id: 'signed', _openid: 'owner' });
+  initial.tasks.push({ _id: 'done-task', _openid: 'owner', completed: true });
+  initial.pets.push({ _id: 'hatched', _openid: 'owner', is_hatched: true });
+  const { env, app } = fixture(t, initial, { serialTransactions: true });
+  const read = () => app('listAchievements', {}, 'u');
+  const results = await Promise.all([read(), read()]);
+  const expected = ['初次打卡', '连续7天', '目标达人', '宠物伙伴', '坚持不懈'].sort();
+  for (const result of results) {
+    assert.equal(result.success, true);
+    assert.deepEqual(Array.from(result.data, item => item.name).sort(), expected);
+  }
+  assert.equal(env.rows.achievements.length, 5);
+  assert.equal(env.rows.achievements.find(item => item.name === '初次打卡')._id, 'old-sign-in');
+  assert.equal(env.rows.users[0].total_xp, 0);
+  assert.equal((await app('listAchievements', {}, 'old-account')).reason, 'ACCOUNT_REQUIRED');
+  env.mutate('users', 'u', { streak_days: 0 });
+  assert.equal((await read()).data.length, 5);
+});
+
+test('achievements show truthful retry state and count the Beijing calendar week', async () => {
+  const { page } = require('./adjustment-client.cjs');
+  const replies = [];
+  const { p, app } = page({
+    myAchievements: () => new Promise((resolve, reject) => replies.push({ resolve, reject })),
+  }, new Map(), 'achievements/achievements', createClock(() => now));
+  const stale = p.onShow();
+  app.globalData.userInfo = { id: 'recreated', openid: 'owner' };
+  const failed = p.onShow();
+  replies[0].resolve([{ name: '初次打卡', unlocked_at: now }]);
+  await stale;
+  assert.equal(p.data.achievements.length, 0);
+  replies[1].reject(Error('offline'));
+  await failed;
+  assert.match(p.data.loadError, /点击重试/);
+  assert.equal(p.data.achievements.length, 0);
+
+  const retry = p.loadAchievements();
+  replies[2].resolve({ data: [
+    { name: '连续7天', unlocked_at: now },
+    { name: '连续7天', unlocked_at: now - 3600000 },
+    { name: '坚持不懈', created_at: String(now) },
+    { name: '目标达人', unlocked_at: 'bad-date' },
+  ] });
+  await retry;
+  assert.equal(p.data.loadError, '');
+  assert.equal(p.data.stats.unlockedCount, 2);
+  assert.equal(p.data.stats.recentCount, 1);
+  assert.equal(p.data.achievements.find(row => row.name === '连续7天').unlocked_at, '2026-11-08');
+  assert.equal(p.data.achievements.find(row => row.name === '坚持不懈').unlocked_at, '2026-11-09');
+});
+
+test('pet events preserve parallel read receipts and a concurrent growth event', async t => {
+  const initial = seed();
+  initial.pets.push({ _id: 'p', _openid: 'owner', name: '栗子', species: 'lynx', is_hatched: true,
+    growth_value: 595, pet_events: [{ id: 'a', read: false }, { id: 'b', read: false }, { id: 'c', read: false }] });
+  initial.user_growth_pool.push({ _id: 'pool', _openid: 'owner', growth_pool: 20 });
+  let waitForInsert, releaseInsert;
+  const entered = new Promise(resolve => { waitForInsert = resolve; });
+  const held = new Promise(resolve => { releaseInsert = resolve; });
+  const { env, app } = fixture(t, initial, { serialTransactions: true, beforeRequest: async (command, args) => {
+    if (command === 'database.modifyDocument' && args.collectionName === 'pets' && JSON.stringify(args).includes('reach_adult')) {
+      waitForInsert();
+      await held;
+    }
+  } });
+  const mark = event_id => app('markEventRead', { pet_id: 'p', event_id });
+  const [a, b] = await Promise.all([mark('a'), mark('b')]);
+  assert.equal(a.success, true);
+  assert.equal(b.success, true);
+  assert.equal(env.rows.pets[0].pet_events.filter(event => event.read).length, 2);
+  assert.equal((await mark('missing')).code, -1);
+  const grown = app('allocatePool', { pet_id: 'p', amount: 5, request_id: 'grow' });
+  await Promise.race([entered, grown.then(() => { throw Error('Growth event did not reach the transaction'); })]);
+  try { assert.equal((await mark('c')).success, true); }
+  finally { releaseInsert(); }
+  assert.equal((await grown).stage_up.to, 'ADULT');
+  const events = env.rows.pets[0].pet_events;
+  assert.equal(events.filter(event => event.read).length, 3);
+  assert.equal(events.filter(event => event.trigger_type === 'reach_adult' && !event.read).length, 1);
+  assert.equal((await mark('c')).success, true);
+});
+
 test('awakening follows growth and records one result across concurrent confirmations', async t => {
   const initial = seed();
   initial.pets.push(
@@ -681,6 +827,33 @@ test('pet interactions settle concurrent rewards without changing the growth sta
   assert.equal(env.rows.pets[0].stage, 'BABY');
   assert.equal(env.rows.pets[0].level, 2);
   assert.deepEqual(env.rows.growth_logs.map(log => log.source).sort(), ['interact_pet', 'interact_play']);
+});
+
+test('admin pets resolve the current page owners and roll back an edit after permission is revoked', async t => {
+  const initial = seed();
+  initial.users[0].role = 'admin';
+  initial.users.push(...Array.from({ length: 101 }, (_, i) => ({ _id: 'u-' + i, _openid: 'owner-' + i, nickname: '用户' + i })));
+  initial.users.push({ _id: 'ambiguous', _openid: 'owner-99', nickname: '同名身份' });
+  initial.pets.push({ _id: 'p2', _openid: 'owner-100', is_hatched: true, mood: 'normal', created_at: now },
+    { _id: 'p1', _openid: 'owner-99', is_hatched: true, created_at: now });
+  let demote = false;
+  const { env, app } = fixture(t, initial, { snapshotIsolation: true, serialTransactions: true,
+    beforeRequest(command, args, { mutate }) {
+      if (demote && command === 'database.modifyDocument' && args.collectionName === 'pets') {
+        demote = false;
+        mutate('users', 'u', { role: 'user' });
+      }
+    } });
+  const first = await app('adminListPets', { page: 1, pageSize: 1 });
+  assert.equal(first.data.list[0].id, 'p2');
+  assert.equal(first.data.list[0].ownerId, 'u-100');
+  assert.equal(first.data.list[0].ownerName, '用户100');
+  const second = await app('adminListPets', { page: 2, pageSize: 1 });
+  assert.equal(second.data.list[0].id, 'p1');
+  assert.equal(second.data.list[0].ownerId, '');
+  demote = true;
+  assert.equal((await app('adminEditPet', { petId: 'p2', mood: 'happy' })).message, '无管理员权限');
+  assert.equal(env.rows.pets[0].mood, 'normal');
 });
 
 test('admin pet edits preserve progress and the hatch boundary', async t => {
@@ -826,6 +999,383 @@ test('forest recovers the original allocation and last-item receipts after resta
   assert.equal(page().page.data.allocationPending.request.amount, 10);
 });
 
+test('forest event modal waits for confirmation and ignores an old account receipt', async () => {
+  const { page } = require('./adjustment-client.cjs');
+  const calls = [];
+  const { p, app, options } = page({
+    markEventRead: request => new Promise(resolve => calls.push({ request, resolve })),
+  }, new Map(), 'pets/pets');
+  let reads = 0;
+  p.loadData = async () => { reads++; };
+  const event = (_petId, content) => ({ _petId, id: 'shared-id', content });
+  const select = petId => p.showEventDetail({ currentTarget: { dataset: { id: 'shared-id', petId } } });
+  p.syncRewardSession();
+  p.setData({ campVisible: true, unreadEvents: [event('other', '别的宠物'), event('old', '旧内容')] });
+  select('old');
+  assert.equal(p.data.currentEvent.content, '旧内容');
+  const uncertain = p.closeEventModal();
+  await p.closeEventModal();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].request.pet_id, 'old');
+  assert.equal(reads, 0);
+  calls[0].resolve({});
+  await uncertain;
+  assert.equal(p.data.showEventModal, true);
+  assert.equal(options.toasts.at(-1).icon, 'none');
+
+  const late = p.closeEventModal();
+  app.globalData.userInfo = { id: 'new-account', openid: 'owner' };
+  p.syncRewardSession();
+  assert.equal(p.data.currentEvent, null);
+  assert.equal(p.data.unreadEvents.length, 0);
+  p.setData({ unreadEvents: [event('new', '新内容'), event('another', '另一条')] });
+  select('new');
+  const current = p.closeEventModal();
+  calls[1].resolve({ success: true });
+  await late;
+  assert.equal(reads, 0);
+  assert.equal(p.data.currentEvent.content, '新内容');
+  assert.equal(p.data.eventReadBusy, true);
+  calls[2].resolve({ success: true });
+  await current;
+  assert.equal(p.data.showEventModal, false);
+  assert.equal(p.data.unreadEvents.length, 1);
+  assert.equal(p.data.unreadEvents[0]._petId, 'another');
+  assert.equal(reads, 1);
+});
+
+test('forest growth forms use the pet from the allocation, preserve drafts, and reject stale replies', async () => {
+  const { page } = require('./adjustment-client.cjs');
+  const calls = [], timers = new Map();
+  const save = kind => request => new Promise(resolve => calls.push({ kind, request, resolve }));
+  const { p, app, options } = page({ setPersonality: save('description'), setPersonalityPrompt: save('prompt') }, new Map(), 'pets/pets');
+  options.timerHook = (run, delay) => timers.set(delay, run);
+  let reads = 0;
+  p.loadData = async () => { reads++; };
+  p.loadGrowthPool = async () => {};
+  const hatch = { id: 'hatched', name: '栗子', species: 'lynx' }, other = { id: 'other', name: '小树' };
+  const event = (kind, value) => ({ currentTarget: { dataset: { kind } }, detail: { value } });
+  const session = p.syncRewardSession();
+  p.setData({ campVisible: true, activePet: hatch, petList: [hatch, other] });
+  p.showAllocationResult({ hatched: true, need_personality: true, pet: hatch }, { amount: 15, pet_id: hatch.id }, session);
+  p.setData({ activePet: other });
+  timers.get(2000)();
+  assert.equal(p.data.showPersonalityModal, true);
+  assert.equal(p.data.personalityPetName, '栗子');
+  const desc = event('description', '喜欢安静');
+  p.onPersonalityInput(desc);
+  const uncertain = p.submitPersonality(desc);
+  await p.submitPersonality(desc);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].request.pet_id, hatch.id);
+  assert.equal(calls[0].request.personality_desc, '喜欢安静');
+  calls[0].resolve({});
+  await uncertain;
+  assert.equal(p.data.personalityInput, '喜欢安静');
+  assert.equal(p.data.personalityBusy, false);
+  assert.equal(options.toasts.at(-1).icon, 'none');
+
+  const old = p.submitPersonality(desc);
+  app.globalData.userInfo = { id: 'new-account', openid: 'owner' };
+  const next = p.syncRewardSession();
+  assert.equal(p.data.personalityInput, '');
+  assert.equal(p.data.showPersonalityModal, false);
+  timers.get(2000)();
+  assert.equal(p.data.showPersonalityModal, false);
+  p.setData({ activePet: hatch, petList: [hatch, other] });
+  p.showAllocationResult({ need_personality_prompt: true, stage_up: { name: '成年' } }, { amount: 15, pet_id: other.id }, next);
+  assert.equal(p.data.showPersonalityPromptModal, true);
+  assert.equal(p.data.personalityPetName, '小树');
+  const prompt = event('prompt', '温和一点');
+  p.onPersonalityInput(prompt);
+  const current = p.submitPersonality(prompt);
+  calls[1].resolve({ success: true });
+  await old;
+  assert.equal(reads, 2);
+  assert.equal(p.data.personalityBusy, true);
+  assert.equal(p.data.personalityPromptText, '温和一点');
+  assert.equal(calls[2].kind, 'prompt');
+  assert.equal(calls[2].request.pet_id, other.id);
+  assert.equal(calls[2].request.prompt, '温和一点');
+  calls[2].resolve({ success: true });
+  await current;
+  assert.equal(reads, 3);
+  assert.equal(p.data.showPersonalityPromptModal, false);
+  assert.equal(p.data.personalityBusy, false);
+});
+
+test('forest rename preserves the original target and draft until a current success receipt', async () => {
+  const { page } = require('./adjustment-client.cjs');
+  const calls = [];
+  const { p, app, options } = page({
+    petUpdate: (id, patch) => new Promise(resolve => calls.push({ id, patch, resolve })),
+  }, new Map(), 'pets/pets');
+  const a = { id: 'pet-a', name: '栗子' }, b = { id: 'pet-b', name: '小树' };
+  const edit = name => p.onRenameInput({ detail: { value: name } });
+  let reads = 0;
+  p.loadData = async () => { reads++; };
+  p.syncRewardSession();
+  p.setData({ campVisible: true, activePet: a, petList: [a, b] });
+  p.showRenameModal();
+  edit('旧草稿');
+  app.globalData.userInfo = { id: 'next', openid: 'owner' };
+  await p.renamePet();
+  assert.equal(calls.length, 0);
+  p.syncRewardSession();
+  assert.equal(p.data.showRenameModal, false);
+  assert.equal(p.data.renameInput, '');
+
+  p.setData({ activePet: a, petList: [a, b] });
+  p.showRenameModal();
+  edit('新栗子');
+  p.setData({ activePet: b });
+  assert.equal(p.data.renamePetName, '栗子');
+  const uncertain = p.renamePet();
+  await p.renamePet();
+  edit('处理中');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].id, 'pet-a');
+  assert.equal(calls[0].patch.name, '新栗子');
+  calls[0].resolve({});
+  await uncertain;
+  assert.equal(p.data.showRenameModal, true);
+  assert.equal(p.data.renameInput, '新栗子');
+  assert.equal(p.data.renameBusy, false);
+  assert.equal(options.toasts.at(-1).icon, 'none');
+
+  const old = p.renamePet();
+  app.globalData.userInfo = { id: 'third', openid: 'owner' };
+  p.syncRewardSession();
+  p.setData({ activePet: b, petList: [b] });
+  p.showRenameModal();
+  edit('新小树');
+  const current = p.renamePet();
+  calls[1].resolve({ success: true });
+  await old;
+  assert.equal(reads, 0);
+  assert.equal(p.data.renameBusy, true);
+  assert.equal(p.data.renameInput, '新小树');
+  assert.equal(calls[2].id, 'pet-b');
+  calls[2].resolve({ success: true });
+  await current;
+  assert.equal(reads, 1);
+  assert.equal(p.data.showRenameModal, false);
+  assert.equal(p.data.renameBusy, false);
+  assert.equal(options.toasts.at(-1).icon, 'success');
+});
+
+test('forest awakening binds its confirmation and result to the original pet and session', async () => {
+  const { page } = require('./adjustment-client.cjs');
+  const calls = [], dialogs = [];
+  const { p, app, options } = page({
+    awakenPet: id => new Promise(resolve => calls.push({ id, resolve })),
+  }, new Map(), 'pets/pets');
+  options.modalHook = dialog => dialogs.push(dialog);
+  const select = id => p.setData({ campVisible: true, canAwaken: true, activePet: { id, name: id } });
+  let reads = 0;
+  p.loadData = async () => { reads++; };
+  p.syncRewardSession();
+  select('old-pet');
+  p.triggerAwaken();
+  p.triggerAwaken();
+  assert.equal(dialogs.length, 1);
+  assert.match(dialogs[0].content, /old-pet/);
+  select('other-pet');
+  await dialogs[0].success({ confirm: true });
+  assert.equal(calls.length, 0);
+  assert.equal(p.data.awakenBusy, false);
+
+  select('old-pet');
+  p.triggerAwaken();
+  const old = dialogs[1].success({ confirm: true });
+  await dialogs[1].success({ confirm: true });
+  assert.deepEqual(calls.map(call => call.id), ['old-pet']);
+  app.globalData.userInfo = { id: 'recreated', openid: 'owner' };
+  p.syncRewardSession();
+  select('new-pet');
+  p.triggerAwaken();
+  const active = dialogs[2].success({ confirm: true });
+  calls[0].resolve({ success: true });
+  await old;
+  assert.equal(reads, 0);
+  assert.equal(p.data.awakenBusy, true);
+  assert.deepEqual(options.toasts, []);
+  assert.deepEqual(calls.map(call => call.id), ['old-pet', 'new-pet']);
+  calls[1].resolve({ success: true, already_awakened: true });
+  await active;
+  assert.equal(reads, 1);
+  assert.equal(p.data.awakenBusy, false);
+  assert.equal(options.toasts.at(-1).title, '这只宠物已觉醒');
+
+  p.triggerAwaken();
+  const uncertain = dialogs.at(-1).success({ confirm: true });
+  calls.at(-1).resolve({});
+  await uncertain;
+  assert.equal(reads, 2);
+  assert.equal(options.toasts.at(-1).icon, 'none');
+  assert.match(options.toasts.at(-1).title, /觉醒结果待确认/);
+
+  p.triggerAwaken();
+  const hidden = dialogs.at(-1);
+  p.onHide();
+  select('new-pet');
+  await hidden.success({ confirm: true });
+  assert.equal(calls.length, 3);
+  p.triggerAwaken();
+  const stale = dialogs.at(-1);
+  app.globalData.userInfo = { id: 'third', openid: 'owner' };
+  await stale.success({ confirm: true });
+  assert.equal(calls.length, 3);
+});
+
+test('forest egg claims wait for the active account to reread and require a concrete receipt', async () => {
+  const { page } = require('./adjustment-client.cjs');
+  const calls = [], reads = [];
+  const { p, app, options } = page({
+    createEgg: () => new Promise((resolve, reject) => calls.push({ resolve, reject })),
+  }, new Map(), 'pets/pets');
+  let releaseRead;
+  p.loadData = () => new Promise(resolve => { reads.push('pets'); releaseRead = resolve; });
+  p.loadGrowthPool = async () => { reads.push('pool'); };
+  p.syncRewardSession();
+  p.setData({ campVisible: true });
+  const old = p.createNewEgg();
+  await p.createNewEgg();
+  await p.createEgg();
+  assert.equal(calls.length, 1);
+  assert.equal(p.data.claimEggBusy, true);
+  app.globalData.userInfo = { id: 'recreated', openid: 'owner' };
+  await p.createNewEgg();
+  assert.equal(calls.length, 1);
+  p.syncRewardSession();
+  assert.equal(p.data.claimEggBusy, false);
+  const active = p.createNewEgg();
+  calls[0].resolve({ success: true, id: 'old-egg' });
+  await old;
+  assert.equal(p.data.claimEggBusy, true);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(options.toasts, []);
+
+  calls[1].resolve({ success: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads, ['pets', 'pool']);
+  await p.createNewEgg();
+  assert.equal(calls.length, 2);
+  releaseRead();
+  await active;
+  assert.equal(p.data.claimEggBusy, false);
+  assert.equal(options.toasts.at(-1).icon, 'none');
+  assert.match(options.toasts.at(-1).title, /领取结果待确认/);
+
+  const confirmed = p.createNewEgg();
+  calls[2].resolve({ success: true, id: 'new-egg' });
+  await new Promise(resolve => setImmediate(resolve));
+  releaseRead();
+  await confirmed;
+  assert.equal(options.toasts.at(-1).icon, 'success');
+
+  const hidden = p.createNewEgg();
+  p.onHide();
+  calls[3].reject(new Error('断线'));
+  await hidden;
+  assert.equal(reads.length, 4);
+  assert.equal(options.toasts.length, 2);
+  assert.equal(p.data.claimEggBusy, false);
+});
+
+test('forest egg refresh keeps the modal target and shares one lock across both actions', async () => {
+  const { page } = require('./adjustment-client.cjs');
+  const calls = [];
+  const { p, app, options } = page({
+    refreshEgg: request => new Promise(resolve => calls.push({ request, resolve })),
+  }, new Map(), 'pets/pets');
+  const egg = { id: 'egg-a', egg_type: 'forest_egg', is_hatched: false };
+  const other = { id: 'pet-a', is_hatched: true };
+  const show = (pet, companion) => {
+    p.setData({ campVisible: true, activePet: companion, petList: [companion, pet],
+      displayPets: [{ _raw: companion }, { _raw: pet }] });
+    p.openRefreshEggModal({ currentTarget: { dataset: { index: 1 } } });
+  };
+  let reads = 0;
+  p.loadData = async () => { reads++; };
+  show(egg, other);
+  p.setData({ petList: [egg, other], displayPets: [{ _raw: egg }, { _raw: other }] });
+  const random = p.randomRefreshEgg();
+  await p.randomRefreshEgg();
+  await p.confirmRefreshEgg();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].request.pet_id, 'egg-a');
+  assert.equal(calls[0].request.target_egg_type, undefined);
+  assert.equal(p.data.refreshEggBusy, true);
+
+  app.globalData.userInfo = { id: 'recreated', openid: 'owner' };
+  await p.confirmRefreshEgg();
+  assert.equal(calls.length, 1);
+  p.syncRewardSession();
+  assert.equal(p.data.showRefreshModal, false);
+  show({ ...egg, id: 'egg-b' }, other);
+  const index = p.data.refreshEggOptions.findIndex(option => option.key !== egg.egg_type);
+  p.selectRefreshEggType({ currentTarget: { dataset: { index } } });
+  const chosen = p.data.refreshEggOptions[index].key;
+  const specified = p.confirmRefreshEgg();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].request.pet_id, 'egg-b');
+  assert.equal(calls[1].request.target_egg_type, chosen);
+  calls[0].resolve({ success: true, message: '旧回执' });
+  await random;
+  assert.equal(reads, 0);
+  assert.deepEqual(options.toasts, []);
+  assert.equal(p.data.refreshEggBusy, true);
+  assert.equal(p.data.showRefreshModal, true);
+
+  calls[1].resolve({ message: '没有确认字段' });
+  await specified;
+  assert.equal(reads, 1);
+  assert.equal(p.data.refreshEggBusy, false);
+  assert.equal(p.data.showRefreshModal, false);
+  assert.equal(options.toasts.at(-1).icon, 'none');
+  assert.match(options.toasts.at(-1).title, /结果待确认/);
+  show({ ...egg, id: 'egg-b' }, other);
+  const hidden = p.randomRefreshEgg();
+  p.onHide();
+  calls[2].resolve({ success: true });
+  await hidden;
+  assert.equal(reads, 1);
+  assert.equal(options.toasts.length, 1);
+  assert.equal(p.data.refreshEggBusy, false);
+});
+
+test('forest interactions discard old-account success and failure callbacks', async () => {
+  const { page } = require('./adjustment-client.cjs');
+  const replies = [];
+  const { p, app, options } = page({
+    petInteract: () => new Promise((resolve, reject) => replies.push({ resolve, reject })),
+  }, new Map(), 'pets/pets');
+  let updates = 0;
+  p._refreshPetUI = () => { updates++; return true; };
+  const interact = { currentTarget: { dataset: { type: 'feed' } } };
+  p.syncRewardSession();
+  p.setData({ campVisible: true, activePet: { id: 'p' }, petList: [{ id: 'p', bond: 50 }] });
+  const beforeSwitch = p.petInteract(interact);
+  await p.petInteract(interact);
+  assert.equal(replies.length, 1);
+  app.globalData.userInfo = { id: 'recreated', openid: 'owner' };
+  p.syncRewardSession();
+  p.setData({ activePet: { id: 'p' }, petList: [{ id: 'p', bond: 2 }] });
+  const afterSwitch = p.petInteract(interact);
+  replies[0].resolve({ success: true, new_bond: 52, xp_earned: 10 });
+  await beforeSwitch;
+  assert.equal(updates, 0);
+  assert.equal(p.data.showFloatingFeedback, false);
+  await p.petInteract(interact);
+  assert.equal(replies.length, 2);
+  p.onHide();
+  replies[1].reject(Error('offline'));
+  await afterSwitch;
+  assert.deepEqual(options.toasts, []);
+  assert.equal(p.data.interactionPetId, '');
+});
+
 test('forest gift claims and backpack reads ignore old account responses and stale snapshots', async () => {
   const { page } = require('./adjustment-client.cjs');
   let finishStarter, finishOldBackpack, finishChild;
@@ -889,6 +1439,7 @@ test('collection View selects the clicked forest pet and ignores an unavailable 
   const second = { id: 'second', name: '第二只', is_hatched: false };
   let pets = [first, second];
   const api = { getBackpack: async () => [], petOverview: async () => pets,
+    petCollection: async () => ({ current: [...pets, { id: 'released' }], released: [] }),
     syncEverOwnedSpecies: async () => ({}), getGrowthPool: async () => ({}) };
   const loadPage = name => {
     const filename = resolve(__dirname, '../miniprogram/pages', name, name + '.js');
@@ -904,10 +1455,13 @@ test('collection View selects the clicked forest pet and ignores an unavailable 
   const mine = loadPage('mine');
   const forest = loadPage('pets');
   forest.resolvePetImageUrls = async () => {};
-  const view = id => mine.goPetDetail({ currentTarget: { dataset: { id } } });
+  const view = async id => {
+    await mine.openCollection();
+    mine.goPetDetail({ currentTarget: { dataset: { id } } });
+  };
   await forest.onShow();
   assert.equal(forest.data.activePetId, 'first');
-  view('second');
+  await view('second');
   assert.equal(switchOptions.url, '/pages/pets/pets');
   await forest.onShow();
   assert.equal(forest.data.activePetId, 'second');
@@ -916,24 +1470,24 @@ test('collection View selects the clicked forest pet and ignores an unavailable 
   await forest.onShow();
   assert.equal(forest.data.activePetId, 'second');
 
-  view('released');
+  await view('released');
   await forest.onShow();
   assert.equal(forest.data.activePetId, 'second');
   assert.equal(toasts.pop(), '这只宠物已不在森林里');
-  view('first');
+  await view('first');
   switchOptions.fail();
   await forest.onShow();
   assert.equal(forest.data.activePetId, 'second');
   assert.equal(toasts.pop(), '暂时无法打开森林，请重试');
 
-  view('second');
+  await view('second');
   app.globalData.userInfo = { id: 'recreated' };
   pets = [{ id: 'other-pet', is_hatched: false }];
   await forest.onShow();
   assert.equal(forest.data.activePetId, 'other-pet');
   assert.deepEqual(toasts, []);
 
-  view('other-pet');
+  await view('other-pet');
   let finishImages;
   forest.resolvePetImageUrls = () => new Promise(resolve => { finishImages = resolve; });
   pets = [{ id: 'should-not-appear', is_hatched: false }];
@@ -947,7 +1501,7 @@ test('collection View selects the clicked forest pet and ignores an unavailable 
 });
 
 test('collection read failures are retryable and late reads or releases cannot reopen an old collection', async () => {
-  const app = { globalData: { currentOpenid: 'owner' } };
+  const app = { globalData: { currentOpenid: 'owner', userInfo: { id: 'original', openid: 'owner' } } };
   const filename = resolve(__dirname, '../miniprogram/pages/mine/mine.js');
   const req = createRequire(filename);
   const api = { petCollection: async () => { throw Error('offline collection'); } };
@@ -967,26 +1521,40 @@ test('collection read failures are retryable and late reads or releases cannot r
   let firstReply;
   api.petCollection = () => new Promise(resolve => { firstReply = resolve; });
   const oldLoad = page.openCollection();
-  page.onHide();
-  app.globalData.currentOpenid = 'other';
-  api.petCollection = async () => ({ current: [{ id: 'current' }], released: [] });
-  await page.openCollection();
+  app.globalData.userInfo = { id: 'recreated', openid: 'owner' };
   firstReply({ current: [{ id: 'old-account' }], released: [] });
   await oldLoad;
+  assert.equal(page.data.showCollection, false);
+  assert.equal(page.data.currentPets.length, 0);
+  api.petCollection = async () => ({ current: [{ id: 'current', name: '小栗' }], released: [] });
+  await page.openCollection();
   assert.equal(page.data.currentPets[0].id, 'current');
 
   let releaseReply, releases = 0;
   api.deletePet = () => { releases++; return new Promise(resolve => { releaseReply = resolve; }); };
   page.confirmDeletePet({ currentTarget: { dataset: { id: 'current', name: '小栗' } } });
+  app.globalData.userInfo = { id: 'next', openid: 'owner' };
+  await page.doDeletePet();
+  assert.equal(releases, 0);
+  assert.equal(page.data.showDeleteConfirm, false);
+  await page.openCollection();
+  page.confirmDeletePet({ currentTarget: { dataset: { id: 'current' } } });
   const releasing = page.doDeletePet();
   await page.doDeletePet();
   assert.equal(releases, 1);
-  page.onHide();
+  app.globalData.userInfo = { id: 'later', openid: 'owner' };
   releaseReply({ success: true });
   await releasing;
   assert.equal(page.data.showCollection, false);
   assert.equal(page.data.showDeleteConfirm, false);
   assert.equal(notices, 0);
+  await page.openCollection();
+  page.confirmDeletePet({ currentTarget: { dataset: { id: 'current' } } });
+  api.deletePet = async () => ({});
+  await page.doDeletePet();
+  assert.equal(page.data.showDeleteConfirm, true);
+  assert.equal(page.data.currentPets[0].id, 'current');
+  assert.equal(notices, 1);
 });
 
 test('profile update confirms an actual write to exactly one owned user', async t => {
@@ -1174,6 +1742,55 @@ test('cancelling a cleanup batch restores prior status and stale confirmations n
   assert.equal(env.rows.users.length, 3);
 });
 
+test('time capsule retries reuse the original transaction after a lost reply and a restart', async t => {
+  const { page } = require('./adjustment-client.cjs');
+  const { app, env } = fixture(t, seed(), { snapshotIsolation: true });
+  const storage = new Map(), calls = [];
+  let dropReply = true;
+  const api = {
+    async saveCapsuleOnce(data) {
+      calls.push(structuredClone(data));
+      const reply = await app('saveCapsuleOnce', data, 'u');
+      assert.ok(reply._id);
+      if (dropReply) throw Error('response lost after commit');
+      return reply;
+    },
+    async myCapsules() { throw Error('history temporarily unavailable'); },
+  };
+  const open = (id = 'u') => {
+    const client = page(api, storage);
+    client.app.globalData.userInfo = { id, openid: 'owner' };
+    return client;
+  };
+  const first = open();
+  first.p.onCapsuleInput({ detail: { value: '给未来的自己' } });
+  first.options.storageFail = true;
+  await first.p.saveCapsule();
+  assert.equal(calls.length, 0);
+  first.options.storageFail = false;
+  await first.p.saveCapsule();
+  assert.equal(env.rows.capsules.length, 1);
+  assert.equal(first.p.data.capsuleUnconfirmed, true);
+  const other = open('recreated');
+  await other.p.loadCapsules();
+  assert.equal(other.p.data.capsuleText, '');
+  const restarted = open();
+  await restarted.p.loadCapsules();
+  assert.equal(restarted.p.data.capsuleText, '给未来的自己');
+  assert.equal(restarted.p.data.capsuleUnconfirmed, true);
+  dropReply = false;
+  await restarted.p.saveCapsule();
+  assert.deepEqual(calls[0], calls[1]);
+  assert.equal(restarted.p.data.capsuleSaved, true);
+  assert.equal(storage.size, 0);
+  assert.equal(env.rows.capsules.length, 1);
+  assert.equal((await app('saveCapsuleOnce', { ...calls[0], text: '修改原请求' }, 'u')).rejected, true);
+  const request = { ...calls[0], request_id: 'parallel-capsule' };
+  const concurrent = await Promise.all(Array.from({ length: 4 }, () => app('saveCapsuleOnce', request, 'u')));
+  assert.ok(concurrent.every(result => result._id === concurrent[0]._id && result.request_id === request.request_id));
+  assert.equal(env.rows.capsules.length, 2);
+});
+
 test('account cleanup drains admitted writes, blocks login, and binds new requests to the recreated account', async t => {
   const initial = seed();
   initial.users[0].role = 'admin';
@@ -1306,9 +1923,124 @@ test('account cleanup cannot pause or delete a user after the caller loses admin
   assert.equal(env.rows.pets.length, 1);
 });
 
+test('admin feedback sorts before limiting and verifies permission at the write', async t => {
+  const initial = seed();
+  initial.users[0].role = 'admin';
+  initial.feedbacks = Array.from({ length: 103 }, (_, i) => ({ _id: 'f-' + i, created_at: i, type: 'other' }));
+  initial.feedbacks.push({ _id: 'bug-old', type: 'bug', created_at: 105 },
+    { _id: 'bug-new', type: 'Bug反馈', created_at: 106, reply: '已有回复' },
+    { _id: 'content', type: '内容问题', created_at: 107 });
+  let demote = false;
+  const { env, app } = fixture(t, initial, { serialTransactions: true, snapshotIsolation: true,
+    beforeRequest(command, args, { mutate }) {
+      if (demote && command === 'database.modifyDocument' && args.collectionName === 'feedbacks') {
+        demote = false;
+        mutate('users', 'u', { role: 'user' });
+      }
+    } });
+  const latest = await app('adminListFeedbacks', { limit: 2 });
+  assert.deepEqual(Array.from(latest.data, row => row._id), ['content', 'bug-new']);
+  const bugs = await app('adminListFeedbacks', { type: 'bug' });
+  assert.deepEqual(Array.from(bugs.data, row => row._id), ['bug-new', 'bug-old']);
+  const content = await app('adminListFeedbacks', { type: 'content' });
+  assert.deepEqual(Array.from(content.data, row => row._id), ['content']);
+  assert.equal((await app('adminResolveFeedback', { fbId: 'missing' })).code, -1);
+  assert.equal((await app('adminResolveFeedback', { fbId: 'bug-new' })).fbId, 'bug-new');
+  assert.equal((await app('adminResolveFeedback', { fbId: 'bug-new' })).already_resolved, true);
+  assert.equal(env.rows.feedbacks.find(row => row._id === 'bug-new').reply, '已有回复');
+  assert.equal((await app('adminDeleteFeedback', { fbId: 'bug-old' })).fbId, 'bug-old');
+  assert.equal((await app('adminDeleteFeedback', { fbId: 'bug-old' })).already_deleted, true);
+  demote = true;
+  assert.equal((await app('adminResolveFeedback', { fbId: 'content' })).message, '无管理员权限');
+  assert.equal(env.rows.feedbacks.find(row => row._id === 'content').resolved, undefined);
+});
+
+test('admin feedback keeps the latest filter and requires the matching action receipt', async () => {
+  const { page } = require('./adjustment-client.cjs');
+  const reads = [], calls = [];
+  let manual = false, receipt = {};
+  const api = {
+    adminDashboard: async () => ({ stats: { totalFeedbacks: 4 } }),
+    adminListUsers: async () => ({ list: [] }), adminListPets: async () => ({ list: [] }),
+    adminListFeedbacks: params => manual ? new Promise(resolve => reads.push({ params, resolve })) : Promise.resolve([]),
+    adminResolveFeedback: async ({ fbId }) => { calls.push(fbId); return receipt; },
+  };
+  const { p, app, options } = page(api, new Map(), 'admin/admin');
+  assert.equal(await p.loadAdminData(), true);
+  manual = true;
+  const older = p.loadFeedbacks('suggestion');
+  const newer = p.loadFeedbacks('bug');
+  reads[1].resolve([{ _id: 'bug-1' }]);
+  await newer;
+  reads[0].resolve([{ _id: 'suggestion-1' }]);
+  await older;
+  assert.equal(p.data.feedbackList[0]._id, 'bug-1');
+  assert.equal(p.data.fbTypeFilter, 'bug');
+  const event = { currentTarget: { dataset: { id: 'bug-1' } } };
+  await p.resolveFeedback(event);
+  assert.equal(options.toasts.at(-1).icon, 'none');
+  assert.equal(reads.length, 2);
+  assert.equal(p.data.feedbackBusyId, '');
+  receipt = { success: true, fbId: 'bug-1' };
+  manual = false;
+  await p.resolveFeedback(event);
+  assert.equal(options.toasts.at(-1).icon, 'success');
+  assert.deepEqual(calls, ['bug-1', 'bug-1']);
+  p.setData({ feedbackList: [{ _id: 'old' }] });
+  let dialog;
+  options.modalHook = value => { dialog = value; };
+  const stale = p.resolveFeedback({ currentTarget: { dataset: { id: 'old' } } });
+  app.globalData.userInfo = { id: 'new-account', openid: 'owner' };
+  await p.loadAdminData();
+  dialog.success({ confirm: true });
+  await stale;
+  assert.equal(calls.length, 2);
+  assert.equal(p.data.feedbackBusyId, '');
+});
+
+test('admin pet management ignores stale pages and an edit receipt for the wrong pet', async () => {
+  const { page } = require('./adjustment-client.cjs');
+  const reads = [];
+  let delayed = false, reply = { success: true, petId: 'other' };
+  const { p, app, options } = page({
+    adminDashboard: async () => ({ stats: {} }), adminListUsers: async () => ({ list: [] }),
+    adminListFeedbacks: async () => [],
+    adminListPets: () => delayed ? new Promise(resolve => reads.push(resolve)) : Promise.resolve({ list: [] }),
+    adminEditPet: async () => reply,
+  }, new Map(), 'admin/admin');
+  await p.loadAdminData();
+  delayed = true;
+  const old = p.loadPetList(2), current = p.loadPetList(3);
+  reads[1]({ list: [{ id: 'pet-3', stage: 'ADULT' }], total: 60 });
+  await current;
+  reads[0]({ list: [{ id: 'pet-2' }], total: 60 });
+  await old;
+  assert.equal(p.data.petPage, 3);
+  assert.equal(p.data.petList[0].id, 'pet-3');
+  p.editPetStage({ currentTarget: { dataset: { id: 'pet-3' } } });
+  p.onPetExpInput({ detail: { value: '30' } });
+  await p.savePetEdit();
+  assert.equal(p.data.showPetEditModal, true);
+  assert.equal(p.data.editPetExp, 30);
+  assert.equal(options.toasts.at(-1).icon, 'none');
+  let resolveEdit;
+  reply = new Promise(resolve => { resolveEdit = resolve; });
+  const saving = p.savePetEdit();
+  app.globalData.userInfo = { id: 'recreated', openid: 'owner' };
+  delayed = false;
+  await p.loadAdminData();
+  resolveEdit({ success: true, petId: 'pet-3' });
+  await saving;
+  assert.equal(p.data.showPetEditModal, false);
+  assert.equal(p.data.petPage, 1);
+  assert.equal(p.data.petList.length, 0);
+  assert.equal(options.toasts.length, 1);
+});
+
 test('admin console uses verified data and reads already-unwrapped receipts', async () => {
   const filename = resolve(__dirname, '../miniprogram/pages/admin/admin.js');
   let page, listReads = 0, edit, toast;
+  const application = { globalData: { currentOpenid: 'owner', userInfo: { id: 'u' } } };
   const cleanupPhases = [];
   const api = {
     adminDashboard: async () => { throw new Error('offline dashboard'); },
@@ -1316,7 +2048,7 @@ test('admin console uses verified data and reads already-unwrapped receipts', as
     adminListPets: async () => ({ list: [{ id: 'p', stage: 'ADULT', is_hatched: true, mood: 'happy' }], total: 1 }),
     adminListFeedbacks: async () => [],
     adminGetUserDetail: async () => ({ user: { id: 'u', created_at: now }, goalCount: 2 }),
-    adminEditPet: async data => { edit = data; return { success: true }; },
+    adminEditPet: async data => { edit = data; return { success: true, petId: data.petId }; },
     adminSetRole: async ({ role }) => ({ success: true, role }),
     adminCleanupNonAdmin: async ({ phase, batchId }) => {
       cleanupPhases.push([phase, batchId]);
@@ -1324,7 +2056,8 @@ test('admin console uses verified data and reads already-unwrapped receipts', as
     },
   };
   runInNewContext(readFileSync(filename, 'utf8'), {
-    require: () => api, Page: value => { page = value; }, console,
+    require: name => name.endsWith('/cloudApi') ? api : createRequire(filename)(name),
+    getApp: () => application, Page: value => { page = value; }, console,
     wx: { getStorageSync: () => ({ role: 'admin' }), showLoading() {}, hideLoading() {}, showToast(options) { toast = options; },
       showModal: ({ success }) => success({ confirm: true }) },
   });

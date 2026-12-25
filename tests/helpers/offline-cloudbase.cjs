@@ -117,7 +117,15 @@ function offlineCloudbase(seed, hooks = {}) {
       if (command === 'database.modifyDocument') {
         const selected = (store[name] || []).filter(row => matches(row, query));
         const patch = EJSON.parse(args.data);
-        if (args.merge !== true) throw new Error('Only update is supported by this test transport');
+        if (args.merge !== true) {
+          if (!hooks.allowDocumentSet || args.queryType !== 'DOC' || !query._id || !args.upsert) throw new Error('Only update is supported by this test transport');
+          const id = query._id; store[name] ||= [];
+          if (tx) tx.writes.add(readKey(tx, name, id));
+          const index = store[name].findIndex(row => row._id === id), replacement = { ...clone(patch), _id:id };
+          if (index < 0) store[name].push(replacement); else store[name][index] = replacement;
+          if (!tx) bump(name, id);
+          return { data: { updated:index < 0 ? 0 : 1, upsert_id:id } };
+        }
         for (const row of selected) {
           if (tx) tx.writes.add(readKey(tx, name, row._id));
           for (const [key, value] of Object.entries(patch.$set || {})) setPath(row, key, value);

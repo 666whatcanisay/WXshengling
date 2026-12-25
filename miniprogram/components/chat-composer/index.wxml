@@ -1,0 +1,6 @@
+<view class="composer-row">
+  <view class="composer-input-wrap">
+    <textarea class="composer-textarea" style="height:{{rows * 44}}rpx" value="{{value}}" placeholder="{{placeholder}}" placeholder-class="composer-placeholder" maxlength="{{maxlength}}" disabled="{{locked}}" fixed="{{true}}" auto-height="{{false}}" adjust-position="{{false}}" hold-keyboard="{{true}}" show-confirm-bar="{{false}}" confirm-type="return" cursor-spacing="16" bindinput="onInput" bindlinechange="onLines" bindkeyboardheightchange="onKeyboard" bindblur="onBlur" aria-label="{{placeholder}}" />
+  </view>
+  <button class="composer-send" disabled="{{locked || !sendable || (!hasText && !allowempty)}}" bindtap="onSend" aria-label="发送消息">发送</button>
+</view>

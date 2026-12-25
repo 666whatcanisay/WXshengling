@@ -57,7 +57,19 @@
 
 /* 菜单项 */
 .menu-card-item { display: flex; align-items: center; padding: 26rpx 30rpx; gap: 18rpx; }
-.menu-contact { width: 100%; box-sizing: border-box; margin: 0 0 12rpx; line-height: normal; text-align: left; }
+.menu-contact { position: relative; }
+.menu-contact-trigger {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+}
 
 /* 菜单图标（更大更装饰） */
 .menu-icon { font-size: 38rpx; width: 46rpx; text-align: center; flex-shrink: 0; }

@@ -20,10 +20,4 @@ function todayTasks(tasks, goals, date) {
     }))
 }
 
-function owner(getApp) {
-  const data = getApp().globalData || {}
-  const user = data.userInfo || {}
-  return data.currentOpenid || user.openid || user._openid || ''
-}
-
-module.exports = { TIMER_SECONDS, remainingSeconds, todayTasks, owner }
+module.exports = { TIMER_SECONDS, remainingSeconds, todayTasks }

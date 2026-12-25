@@ -1,0 +1,10 @@
+{
+  "appId": "cn.forest.selfdiscipline",
+  "appName": "AI自律森林",
+  "webDir": "dist",
+  "server": { "androidScheme": "https" },
+  "android": { "backgroundColor": "#2D4A3E", "allowMixedContent": false },
+  "plugins": {
+    "SystemBars": { "insetsHandling": "native", "initialViewportFitValueHint": "contain", "style": "DARK", "hidden": false }
+  }
+}

@@ -3,22 +3,10 @@
     "pages/splash/splash",
     "pages/home/home",
     "pages/goals/goals",
-    "pages/goal-detail/goal-detail",
     "pages/pets/pets",
-    "pages/growth/growth",
-    "pages/achievements/achievements",
     "pages/ai/ai",
-    "pages/forest-steward/forest-steward",
     "pages/mine/mine",
-    "pages/login/login",
-    "pages/ai-config/ai-config",
-    "pages/growth-report/growth-report",
-    "pages/feedback/feedback",
-    "pages/emotion/emotion",
-    "pages/record/record",
-    "pages/stats/stats",
-    "pages/admin/admin",
-    "pages/pet-preview/pet-preview"
+    "pages/login/login"
   ],
   "window": {
     "navigationBarTitleText": "AI自律森林",
@@ -27,7 +15,19 @@
     "backgroundColor": "#2D4A3E"
   },
   "subPackages": [
-    { "root": "pet-art", "pages": ["gallery/index"] }
+    { "root": "pet-art", "pages": ["gallery/index"] },
+    { "root": "pages/forest-steward", "pages": ["forest-steward"] },
+    { "root": "pages/ai-config", "pages": ["ai-config"] },
+    { "root": "pages/growth-report", "pages": ["growth-report"] },
+    { "root": "pages/stats", "pages": ["stats"] },
+    { "root": "pages/admin", "pages": ["admin"] },
+    { "root": "pages/goal-detail", "pages": ["goal-detail"] },
+    { "root": "pages/growth", "pages": ["growth"] },
+    { "root": "pages/achievements", "pages": ["achievements"] },
+    { "root": "pages/feedback", "pages": ["feedback"] },
+    { "root": "pages/emotion", "pages": ["emotion"] },
+    { "root": "pages/record", "pages": ["record"] },
+    { "root": "pages/pet-preview", "pages": ["pet-preview"] }
   ],
   "tabBar": {
     "custom": true,

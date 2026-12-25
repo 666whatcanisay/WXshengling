@@ -1,6 +1,7 @@
 const cloudApi = require('../../utils/cloudApi')
 const PetConst = require('../../utils/petConstants')
 const { createNavigation } = require('../../utils/aiNavigation')
+const { accountScope } = require('../../utils/userSession')
 
 function getPetEmoji(stage) {
   return { egg: '🥚', baby: '🐥', youth: '🐾', adult: '🦦', perfect: '⭐' }[stage] || '🥚'
@@ -74,6 +75,7 @@ Page({
   },
 
   onShow() {
+    if (this._collectionRequest && !this.ownsCollectionAccount(this._collectionRequest)) this.closeCollection()
     if (typeof this.getTabBar === 'function' && this.getTabBar()) {
       this.getTabBar().setData({ selected: 4 })
     }
@@ -248,11 +250,22 @@ Page({
 
   // ===== 宠物图鉴 =====
 
+  ownsCollectionAccount(request) {
+    const { globalData } = getApp()
+    return !!request?.scope && request.scope === accountScope(globalData) && request.user === globalData.userInfo
+  },
+
   /** 打开图鉴弹窗 */
   async openCollection() {
-    const owner = getApp().globalData.currentOpenid
-    const request = this._collectionRequest = {}
-    const isCurrent = () => this._collectionRequest === request && getApp().globalData.currentOpenid === owner
+    const { globalData } = getApp()
+    const scope = accountScope(globalData)
+    if (!scope || getApp().isOfflineMode) {
+      this.closeCollection()
+      return wx.showToast({ title: '请联网登录后查看图鉴', icon: 'none' })
+    }
+    this.cancelDelete()
+    const request = this._collectionRequest = { scope, user: globalData.userInfo }
+    const isCurrent = () => this._collectionRequest === request && this.ownsCollectionAccount(request)
     this.setData({ showCollection: true, collectionStatus: 'loading', currentPets: [], releasedPets: [], stats: {} })
 
     try {
@@ -318,38 +331,49 @@ Page({
       })
     } catch {
       if (isCurrent()) this.setData({ collectionStatus: 'error' })
+    } finally {
+      if (this._collectionRequest === request && !this.ownsCollectionAccount(request)) this.closeCollection()
     }
   },
 
   closeCollection() {
     this._collectionRequest = null
-    this.setData({ showCollection: false })
+    this.cancelDelete()
+    this.setData({ showCollection: false, currentPets: [], releasedPets: [], stats: {} })
   },
 
   switchColTab(e) {
+    if (!this.ownsCollectionAccount(this._collectionRequest)) return this.closeCollection()
     this.setData({ colActiveTab: e.currentTarget.dataset.tab || 'current' })
   },
 
   /** 从图鉴跳转到宠物森林 */
   goPetsFromCollection() {
+    const request = this._collectionRequest
     this.closeCollection()
-    setTimeout(() => wx.switchTab({ url: '/pages/pets/pets' }), 200)
+    if (this.ownsCollectionAccount(request)) wx.switchTab({ url: '/pages/pets/pets' })
   },
 
   /** 查看宠物详情 */
   goPetDetail(e) {
+    if (!this.ownsCollectionAccount(this._collectionRequest)) return this.closeCollection()
     const id = e.currentTarget.dataset.id
+    if (!this.data.currentPets.some(pet => pet.id === id)) return
     if (createNavigation(wx, getApp).openPet(id)) this.closeCollection()
   },
 
   // ===== 放行宠物 =====
 
   confirmDeletePet(e) {
-    const { id, name } = e.currentTarget.dataset
+    if (!this.ownsCollectionAccount(this._collectionRequest)) return this.closeCollection()
+    if (this.data.releasingPet) return
+    const { id } = e.currentTarget.dataset
+    const pet = this.data.currentPets.find(item => item.id === id)
+    if (!pet) return
     this.setData({
       showDeleteConfirm: true,
       deleteTargetId: id,
-      deleteTargetName: name,
+      deleteTargetName: pet.name || '这只宠物',
     })
   },
 
@@ -361,34 +385,35 @@ Page({
   async doDeletePet() {
     const petId = this.data.deleteTargetId
     if (!petId || this.data.releasingPet) return
-    const owner = getApp().globalData.currentOpenid
     const collection = this._collectionRequest
+    if (!this.ownsCollectionAccount(collection)) return this.closeCollection()
+    if (!this.data.showDeleteConfirm || !this.data.currentPets.some(pet => pet.id === petId)) return this.cancelDelete()
     const request = this._releaseRequest = {}
     const isCurrent = () => this._releaseRequest === request && this._collectionRequest === collection &&
-      getApp().globalData.currentOpenid === owner
+      this.ownsCollectionAccount(collection)
 
     this.setData({ releasingPet: true })
     try {
-      const raw = await cloudApi.deletePet(petId)
+      const res = await cloudApi.deletePet(petId)
       if (!isCurrent()) return
-      // 【V8.5修复】兼容 callCloud 双重解包
-      const res = (raw && raw.success !== undefined) ? raw : { success: !!raw, message: raw && raw.message ? raw.message : '' }
       this.setData({ releasingPet: false })
 
-      if (res.success) {
+      if (res?.success === true) {
         wx.showToast({ title: res.message || '已放行', icon: 'success' })
         this.cancelDelete()
         // 刷新图鉴数据
         await this.openCollection()
         // 刷新主页面宠物信息
-        if (getApp().globalData.currentOpenid === owner) this.loadUserData()
+        if (this.ownsCollectionAccount(collection)) this.loadUserData()
       } else {
-        wx.showToast({ title: res.message || '放行失败', icon: 'none' })
+        wx.showToast({ title: res?.message || '放行结果未确认，请刷新图鉴核对', icon: 'none' })
       }
     } catch (err) {
       if (!isCurrent()) return
       this.setData({ releasingPet: false })
       wx.showToast({ title: '放行失败', icon: 'none' })
+    } finally {
+      if (this._collectionRequest === collection && !this.ownsCollectionAccount(collection)) this.closeCollection()
     }
   },
 })

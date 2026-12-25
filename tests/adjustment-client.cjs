@@ -13,7 +13,7 @@ function page(api, storage = new Map(), name = 'ai/ai', clock) {
   const wx = { getStorageSync: k => storage.get(k), setStorageSync(k, v) { if (options.storageFail) throw Error('storage full'); storage.set(k, structuredClone(v)) }, removeStorageSync: k => storage.delete(k),
     showToast(v) { options.toasts.push(v) }, showModal(v) { if (options.modalHook) return options.modalHook(v); v.success({confirm:options.modalConfirm !== false}) }, pageScrollTo(v) { options.scroll = v.selector }, navigateTo() {}, switchTab() {}, stopPullDownRefresh() {} }
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), { require: n => n.endsWith('/cloudApi') ? api : clock && n.endsWith('/planSchedule') ? clock.schedule : req(n), Date: clock ? clock.Date : Date, Page: d => { p = d }, wx, getApp: () => app,
-    console: { log() {}, warn() {}, error() {} }, setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {} })
+    console: { log() {}, warn() {}, error() {} }, setTimeout(...args) { return options.timerHook?.(...args) }, clearTimeout() {}, setInterval() {}, clearInterval() {} })
   p.data = structuredClone(p.data)
   p.setData = function(patch, callback) { for (const [key, value] of Object.entries(patch)) { const parts = key.split('.'); let o = this.data; for (const k of parts.slice(0, -1)) o = o[k]; o[parts.at(-1)] = value } if (callback) callback() }
   return { p, app, storage, options, wx }

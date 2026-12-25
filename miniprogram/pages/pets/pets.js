@@ -6,6 +6,10 @@ const { getPetPortrait } = require('../../utils/petPortrait')
 const { createNavigation } = require('../../utils/aiNavigation')
 const { accountScope } = require('../../utils/userSession')
 const REWARD_PENDING_PREFIX = 'forest_reward_pending_v1:'
+const PERSONALITY_FORMS = {
+  description: { modal: 'showPersonalityModal', input: 'personalityInput', action: 'setPersonality', field: 'personality_desc', label: '性格描述', limit: 50 },
+  prompt: { modal: 'showPersonalityPromptModal', input: 'personalityPromptText', action: 'setPersonalityPrompt', field: 'prompt', label: '性格期望', limit: 100 },
+}
 
 function getPetId(pet) {
   return pet && (pet._id || pet.id)
@@ -66,6 +70,8 @@ Page({
     // UI 鐘舵€?
     showRenameModal: false,
     renameInput: '',
+    renamePetName: '',
+    renameBusy: false,
     activeSection: 'stats',
     backpack: [],
     backpackLoadError: false,
@@ -129,6 +135,8 @@ Page({
 
     // ===== 蛋刷新系统 =====
     showRefreshModal: false,
+    refreshEggBusy: false,
+    claimEggBusy: false,
     refreshEggOptions: [],      // 可选的蛋类型列表
     refreshSelectedIndex: -1,
 
@@ -166,10 +174,11 @@ Page({
     // V6 性格输入弹窗
     showPersonalityModal: false,
     personalityInput: '',
+    personalityPetName: '',
+    personalityBusy: false,
 
     // P4：性格期望弹窗（跨阶段升级时）
     showPersonalityPromptModal: false,
-    promptPetId: '',
     promptTargetStage: '',
     personalityPromptText: '',
     // P3：成长记录
@@ -181,6 +190,7 @@ Page({
     showEventModal: false,
     currentEvent: null,
     eventContentLines: [],
+    eventReadBusy: false,
 
     // P7：完整档案弹窗
     showProfileModal: false,
@@ -202,6 +212,7 @@ Page({
     showBackpackPanel: false,
     showBondRemaining: false,
     canAwaken: false,
+    awakenBusy: false,
 
     appRarityColor: "#95A5A6",
     appBorderWidth: 1,
@@ -210,6 +221,7 @@ Page({
     appParticleType: "sparkle",
     appGlowIntensity: 0.3,
     interactBounceClass: "",
+    interactionPetId: '',
     eggAnimClass: "",
     petLevel: 1,
     dexCollected: 0,
@@ -224,9 +236,6 @@ Page({
     moodBgColor: "transparent",
     moodBorderColor: "transparent",
     colorLayerStyle: "",     // 颜色滤镜CSS字符串
-    fbX: 0,
-    fbY: 0,
-    fbText: "",
   },
 
   onShow: function() {
@@ -254,7 +263,10 @@ Page({
   onHide: function() {
     this._rewardView = (this._rewardView || 0) + 1
     this._petSelectionIntent = null
-    this.setData({ campVisible: false })
+    const confirmingAwakening = this._awakenOperation && !this._awakenOperation.submitted
+    if (confirmingAwakening) this._awakenOperation = null
+    this.setData({ campVisible: false, interacting: false, interactBounceClass: '', interactionPetId: '',
+      showFloatingFeedback: false, showBondMilestone: false, ...(confirmingAwakening && { awakenBusy: false }) })
   },
 
   _initBondMaps: function() {
@@ -637,6 +649,7 @@ Page({
           profileData: null,
           isEgg: false,
           displayPets: [],
+          unreadEvents: [],
           showEmptyPetState: true,
           showEggState: false,
           showHatchedState: false,
@@ -932,28 +945,38 @@ Page({
   // 铔嬪垱寤?
 
   // 领取新蛋（支持最多3只）
-  createNewEgg: function() {
-    var self = this
-    var petCount = (this.data.displayPets || []).length
-    if (petCount >= 3) {
+  async createNewEgg() {
+    const session = this._rewardSession
+    if (!session?.user || !this.ownsRewardSession(session) || !this.data.campVisible || this._eggClaimFlight) return
+    const pets = this.data.displayPets || []
+    if (pets.length >= 3) {
       return wx.showToast({ title: '最多只能有3只宠物哦', icon: 'none' })
     }
-    // 检查是否有未孵化的蛋
-    var hasUnhatched = (this.data.displayPets || []).some(function(p) { return p.isEgg === true })
-    if (hasUnhatched) {
+    if (pets.some(pet => pet.isEgg === true)) {
       return wx.showToast({ title: '请先孵化当前的蛋再领取新蛋', icon: 'none' })
     }
-    wx.showLoading({ title: '生成中...' })
-    cloudApi.createEgg().then(function() {
-      wx.hideLoading()
-      wx.showToast({ title: '获得新蛋 🥚', icon: 'success' })
-      self.loadData()
-      self.loadGrowthPool()
-    }).catch(function(err) {
-      wx.hideLoading()
-      var msg = typeof err === 'string' ? err : (err && err.message ? err.message : '领取失败')
-      wx.showToast({ title: msg, icon: 'none' })
-    })
+    const view = this._rewardView
+    const flight = this._eggClaimFlight = {}
+    this.setData({ claimEggBusy: true })
+    try {
+      let receipt, message
+      try {
+        receipt = await cloudApi.createEgg()
+      } catch (error) {
+        message = typeof error === 'string' ? error : error?.message
+      }
+      if (!this.ownsRewardSession(session) || !this.data.campVisible) return
+      await Promise.all([this.loadData(), this.loadGrowthPool()])
+      if (!this.ownsRewardSession(session) || !this.data.campVisible || this._rewardView !== view) return
+      const confirmed = receipt?.success === true && typeof receipt.id === 'string' && !!receipt.id.trim()
+      wx.showToast({ title: confirmed ? '获得新蛋 🥚' : message || '领取结果待确认，请核对当前宠物',
+        icon: confirmed ? 'success' : 'none' })
+    } finally {
+      if (this._eggClaimFlight === flight) {
+        this._eggClaimFlight = null
+        if (this.ownsRewardSession(session)) this.setData({ claimEggBusy: false })
+      }
+    }
   },
 
   // 【注意】此函数为旧版冗余入口，实际使用 createNewEgg()
@@ -963,21 +986,14 @@ Page({
       if (p.is_hatched === false) return wx.showToast({ title: '已有正在孵化的蛋哦', icon: 'none' })
       return wx.showToast({ title: '已有宠物啦，先孵化或释放再领新蛋', icon: 'none' })
     }
-    var self = this
-    wx.showLoading({ title: '生成中...' })
-    cloudApi.createEgg().then(function() {
-      wx.hideLoading()
-      wx.showToast({ title: '获得新蛋 🥚', icon: 'success' })
-      self.loadData()
-    }).catch(function() {
-      wx.hideLoading()
-      wx.showToast({ title: '领取失败', icon: 'none' })
-    })
+    return this.createNewEgg()
   },
 
   // 互动系统（含动画反馈）— V8.5优化：避免 getPetAppearance 全量重建
 
   petInteract: function(e) {
+    const session = this.syncRewardSession()
+    if (!session) return
     if (this.data.isEgg) {
       return wx.showToast({ title: '蛋还不能互动哦，先孵化吧～', icon: 'none' })
     }
@@ -991,19 +1007,27 @@ Page({
     inFlight.add(petId)
 
     var self = this
+    const view = this._rewardView
+    const visible = () => self.ownsRewardSession(session) && self.data.campVisible && view === self._rewardView
+    const animation = this._interactionAnimation = {}
 
     // 动画反馈：立即触发（不阻塞）
-    self.setData({ interacting: true, interactBounceClass: "interact-bounce" })
-    setTimeout(function() { self.setData({ interacting: false, interactBounceClass: "" }) }, 600)
+    self.setData({ interacting: true, interactBounceClass: "interact-bounce", interactionPetId: petId })
+    setTimeout(function() {
+      if (visible() && self._interactionAnimation === animation) {
+        self.setData({ interacting: false, interactBounceClass: '', interactionPetId: '' })
+      }
+    }, 600)
 
     return cloudApi.petInteract(petId, type).then(function(res) {
-      if (!res.success) {
-        wx.showToast({ title: res.message || '互动失败', icon: 'none' })
+      if (!self.ownsRewardSession(session)) return
+      if (!res?.success) {
+        if (visible()) wx.showToast({ title: res?.message || '互动失败', icon: 'none' })
         return
       }
 
       // 响应可能在滑到另一只后返回，只更新发起互动的那只。
-      var current = self.data.petList.find(function(item) { return getPetId(item) === petId })
+      var current = (self.data.petList || []).find(function(item) { return getPetId(item) === petId })
       if (!current) return
       var xpEarned = res.xp_earned || 0
       var bondAdded = res.bond_added || 0
@@ -1015,22 +1039,22 @@ Page({
         mood: res.mood || current.mood,
         mood_message: res.mood_message || current.mood_message,
       }
-      if (!self._refreshPetUI(petId, updatedPet)) return
+      if (!self._refreshPetUI(petId, updatedPet) || !visible()) return
 
       var feedbackLines = []
       if (xpEarned > 0) feedbackLines.push('+' + xpEarned + ' XP')
       if (bondAdded > 0) feedbackLines.push('+' + bondAdded + ' 亲密度')
-      self._showFloatingFeedback(feedbackLines.join('\n'))
+      if (feedbackLines.length) self._showFloatingFeedback(feedbackLines.join('\n'))
 
       var milestone = PetConst.checkBondMilestone(current.bond || 0, updatedPet.bond || 0)
       if (milestone) {
         self.setData({ bondMilestone: milestone, showBondMilestone: true })
         setTimeout(function() {
-          if (self.data.showBondMilestone) self.setData({ showBondMilestone: false })
+          if (visible() && self.data.bondMilestone === milestone) self.setData({ showBondMilestone: false })
         }, 4000)
       }
     }).catch(function() {
-      wx.showToast({ title: '互动失败', icon: 'none' })
+      if (visible()) wx.showToast({ title: '互动失败', icon: 'none' })
     }).finally(function() {
       inFlight.delete(petId)
     })
@@ -1042,7 +1066,7 @@ Page({
     var x = 30 + Math.random() * 40
     var y = 30 + Math.random() * 20
     self.setData({
-      floatingFeedback: { text: text, x: x, y: y, id: id },
+      floatingFeedback: { text: text, x: x, y: y, id: id, petId: getPetId(this.data.activePet) },
       showFloatingFeedback: true,
     })
     setTimeout(function() {
@@ -1062,17 +1086,31 @@ Page({
     const changed = !!this._rewardSession
     if (this._rewardFlight) wx.hideLoading()
     this._rewardFlight = null
+    this._eggClaimFlight = null
+    this._eggRefreshFlight = null
+    this._eggRefreshTarget = null
+    this._awakenOperation = null
+    this._renameTarget = null
+    this._personalityTarget = null
+    this._petEventTarget = null
+    this._petInteractionRequests = null
     this._shownAllocationId = null
     this._rewardSession = { scope, user }
     if (changed) {
       this._childrenGiftConfirmed = false
       this.setData({ activePet: null, petList: [], displayPets: [], backpack: [], fountainPoolValue: 0,
         bagEmpty: true, backpackLoadError: false, showStarterGift: false, starterClaimed: false, showChildrenDayGift: false,
+        interacting: false, interactBounceClass: '', interactionPetId: '', showFloatingFeedback: false, showBondMilestone: false,
         allocateAmount: '', allocateTargetId: '', allocateTargetName: '', allocatePetList: [],
-        showHatchReveal: false, _revealPetId: '', showStageUpModal: false, showPersonalityModal: false, showPersonalityPromptModal: false })
+        showHatchReveal: false, _revealPetId: '', showStageUpModal: false })
     }
     this.setData({ allocationPending: null, itemPending: null, rewardStorageError: '',
-      rewardBusy: false, showAllocateModal: false })
+      rewardBusy: false, showAllocateModal: false, showRefreshModal: false, refreshEggBusy: false, claimEggBusy: false,
+      refreshSelectedIndex: -1, refreshEggOptions: [], awakenBusy: false,
+      showRenameModal: false, renameInput: '', renamePetName: '', renameBusy: false,
+      showPersonalityModal: false, showPersonalityPromptModal: false, personalityInput: '', personalityPromptText: '',
+      personalityPetName: '', promptTargetStage: '', personalityBusy: false,
+      unreadEvents: [], showEventModal: false, currentEvent: null, eventContentLines: [], eventReadBusy: false })
     return user ? this._rewardSession : null
   },
 
@@ -1262,31 +1300,56 @@ Page({
   // 鏀瑰悕
 
   showRenameModal: function() {
-    this.setData({ showRenameModal: true, renameInput: this.data.activePet ? this.data.activePet.name : '' })
+    const session = this._rewardSession
+    const pet = this.data.activePet
+    const petId = getPetId(pet)
+    if (!session?.user || !this.ownsRewardSession(session) || !this.data.campVisible || !petId || this._renameTarget) return
+    this._renameTarget = { session, petId, busy: false }
+    this.setData({ showRenameModal: true, renamePetName: pet.name || '', renameInput: pet.name || '' })
   },
 
   onRenameInput: function(e) {
+    const target = this._renameTarget
+    if (!target || target.busy || !this.ownsRewardSession(target.session) || !this.data.campVisible) return
     this.setData({ renameInput: e.detail.value })
   },
 
   cancelRenameModal: function() {
-    this.setData({ showRenameModal: false })
+    if (this._renameTarget?.busy) return
+    this._renameTarget = null
+    this.setData({ showRenameModal: false, renameInput: '', renamePetName: '', renameBusy: false })
   },
 
-  renamePet: function() {
-    var newName = this.data.renameInput && this.data.renameInput.trim()
+  async renamePet() {
+    const target = this._renameTarget
+    const current = () => this._renameTarget === target && this.ownsRewardSession(target.session)
+    if (!target || target.busy || !current() || !this.data.campVisible) return
+    if (!(this.data.petList || []).some(pet => getPetId(pet) === target.petId)) {
+      this.cancelRenameModal()
+      return wx.showToast({ title: '这只宠物已不在森林里', icon: 'none' })
+    }
+    const newName = this.data.renameInput.trim()
     if (!newName) return wx.showToast({ title: '名称不能为空', icon: 'none' })
-    var pet = this.data.activePet
-    var self = this
-    if (pet) {
-      var petId = getPetId(pet)
-      cloudApi.petUpdate(petId, { name: newName }).then(function() {
-        self._refreshPetUI(petId, { name: newName })
-        self.setData({ showRenameModal: false })
-        wx.showToast({ title: '改名成功 🎊', icon: 'success' })
-      }).catch(function() {
-        wx.showToast({ title: '改名失败', icon: 'none' })
-      })
+    const view = this._rewardView
+    const visible = () => current() && this.data.campVisible && this._rewardView === view
+    target.busy = true
+    this.setData({ renameBusy: true })
+    try {
+      const receipt = await cloudApi.petUpdate(target.petId, { name: newName })
+      if (!current()) return
+      if (receipt?.success !== true) throw new Error('改名结果待确认，请核对宠物档案')
+      if (this.data.campVisible) await this.loadData()
+      if (!current()) return
+      if (visible()) wx.showToast({ title: '改名成功 🎊', icon: 'success' })
+      target.busy = false
+      this.cancelRenameModal()
+    } catch (error) {
+      if (visible()) wx.showToast({ title: (typeof error === 'string' ? error : error?.message) || '改名失败，请重试', icon: 'none' })
+    } finally {
+      if (current()) {
+        target.busy = false
+        this.setData({ renameBusy: false })
+      }
     }
   },
 
@@ -1352,34 +1415,50 @@ Page({
 
   // 触发觉醒进化
   triggerAwaken: function() {
-    var self = this
-    var pet = this.data.activePet
-    if (!pet) return
+    const session = this._rewardSession
+    const pet = this.data.activePet
+    const petId = getPetId(pet)
+    const view = this._rewardView
+    const current = () => this.ownsRewardSession(session) && this.data.campVisible &&
+      this._rewardView === view && getPetId(this.data.activePet) === petId
+    if (!session?.user || !petId || !this.data.canAwaken || !current() || this._awakenOperation) return
+    const operation = this._awakenOperation = { submitted: false }
+    this.setData({ awakenBusy: true })
+    const finish = () => {
+      if (this._awakenOperation !== operation) return
+      this._awakenOperation = null
+      if (this.ownsRewardSession(session)) this.setData({ awakenBusy: false })
+    }
 
     wx.showModal({
       title: '确认觉醒',
-      content: '觉醒后宠物将获得全新称号和特效，此操作不可逆！确定要觉醒吗？',
+      content: '【' + pet.name + '】觉醒后将获得全新称号和特效。此操作不可逆，确定要觉醒吗？',
       confirmText: '觉醒进化',
-      success: function(res) {
-        if (!res.confirm) return
-        wx.showLoading({ title: '觉醒中...' })
-        var petId = getPetId(pet)
-        cloudApi.awakenPet(petId).then(function(result) {
-          wx.hideLoading()
-          if (result && result.success) {
-            self._refreshPetUI(petId, {
-              awakened: true,
-              name: result.awakened_name || result.new_name || pet.name,
-            })
-            wx.showToast({ title: '✨ 觉醒成功！', icon: 'success' })
-          } else {
-            wx.showToast({ title: result.message || '觉醒失败', icon: 'none' })
+      fail: finish,
+      success: async result => {
+        if (this._awakenOperation !== operation || operation.submitted) return
+        if (!result.confirm || !current() || !this.data.canAwaken) return finish()
+        operation.submitted = true
+        try {
+          let receipt, message
+          try {
+            receipt = await cloudApi.awakenPet(petId)
+          } catch (error) {
+            message = typeof error === 'string' ? error : error?.message
           }
-        }).catch(function(err) {
-          wx.hideLoading()
-          wx.showToast({ title: '觉醒失败', icon: 'none' })
-        })
-      }
+          if (!this.ownsRewardSession(session) || !this.data.campVisible) return
+          await this.loadData()
+          if (!current()) return
+          if (receipt?.success === true) {
+            const already = receipt.already_awakened === true
+            wx.showToast({ title: already ? '这只宠物已觉醒' : '✨ 觉醒成功！', icon: already ? 'none' : 'success' })
+          } else {
+            wx.showToast({ title: message || receipt?.message || '觉醒结果待确认，请核对宠物档案', icon: 'none' })
+          }
+        } finally {
+          finish()
+        }
+      },
     })
   },
 
@@ -1526,76 +1605,66 @@ Page({
 
   // ===== V6 阶段升级弹窗 =====
 
-  handleHatchResult: function(res) {
-    if (!res) return
-    // 需要性格输入
-    if (res.need_personality === true) {
-      this.setData({ showPersonalityModal: true, personalityInput: '' })
-      return
-    }
-    // 阶段升级
-    if (res.stage_up) {
-      var stageUpData = res.stage_up
-      var attrBonusList = []
-      if (stageUpData.attrBonus) {
-        var attrMap = { wisdom: { icon: '🧠', name: '智慧' }, luck: { icon: '🍀', name: '幸运' }, vitality: { icon: '❤️', name: '活力' }, resonance: { icon: '💗', name: '共鸣' } }
-        var bonus = stageUpData.attrBonus
-        if (bonus.wisdom) attrBonusList.push({ key: 'wisdom', icon: attrMap.wisdom.icon, name: attrMap.wisdom.name, value: bonus.wisdom })
-        if (bonus.luck) attrBonusList.push({ key: 'luck', icon: attrMap.luck.icon, name: attrMap.luck.name, value: bonus.luck })
-        if (bonus.vitality) attrBonusList.push({ key: 'vitality', icon: attrMap.vitality.icon, name: attrMap.vitality.name, value: bonus.vitality })
-        if (bonus.resonance) attrBonusList.push({ key: 'resonance', icon: attrMap.resonance.icon, name: attrMap.resonance.name, value: bonus.resonance })
-      }
-      this.setData({
-        showStageUpModal: true,
-        _stageUpData: stageUpData,
-        _attrBonusList: attrBonusList,
-      })
-    }
-    // P4：跨阶段升级时需要性格期望
-    if (res.need_personality_prompt) {
-      var activePetId = this.data.activePet ? (this.data.activePet.id || this.data.activePet._id) : ''
-      this.setData({
-        showPersonalityPromptModal: true,
-        promptPetId: activePetId,
-        promptTargetStage: (res.stage_up && res.stage_up.name) || '',
-        personalityPromptText: '',
-      })
-    }
-  },
-
   closeStageUpModal: function() {
     this.setData({ showStageUpModal: false, _stageUpData: null, _attrBonusList: [] })
   },
 
   // ===== V6 性格输入弹窗 =====
 
-  onPersonalityInput: function(e) {
-    this.setData({ personalityInput: e.detail.value })
+  openPersonalityForm(kind, session, petId, name, stage = '') {
+    if (!petId || !this.ownsRewardSession(session) || !this.data.campVisible || this._personalityTarget) return
+    const form = PERSONALITY_FORMS[kind]
+    this._personalityTarget = { kind, session, petId, busy: false }
+    this.setData({ [form.modal]: true, [form.input]: '', personalityPetName: name || '', promptTargetStage: stage })
   },
 
-  cancelPersonalityModal: function() {
-    this.setData({ showPersonalityModal: false, personalityInput: '' })
+  onPersonalityInput(e) {
+    const target = this._personalityTarget
+    if (!target || target.kind !== e.currentTarget.dataset.kind || target.busy ||
+        !this.ownsRewardSession(target.session) || !this.data.campVisible) return
+    this.setData({ [PERSONALITY_FORMS[target.kind].input]: e.detail.value })
   },
 
-  submitPersonality: function() {
-    var desc = this.data.personalityInput && this.data.personalityInput.trim()
-    if (!desc) return wx.showToast({ title: '请输入性格描述', icon: 'none' })
-    if (desc.length > 50) return wx.showToast({ title: '最多50个字哦', icon: 'none' })
+  closePersonalityForm(e) {
+    const target = this._personalityTarget
+    if (!target || target.kind !== e.currentTarget.dataset.kind || target.busy || !this.ownsRewardSession(target.session)) return
+    this.resetPersonalityForm(target)
+  },
 
-    var pet = this.data.activePet
-    if (!pet) return
-    var self = this
-    var petId = getPetId(pet)
-    cloudApi.setPersonality({ pet_id: petId, personality_desc: desc }).then(function(res) {
-      self.setData({
-        showPersonalityModal: false,
-        personalityInput: '',
-      })
-      self._refreshPetUI(petId, { personality_desc: desc })
-      wx.showToast({ title: '性格记录成功 ✨', icon: 'success' })
-    }).catch(function() {
-      wx.showToast({ title: '记录失败', icon: 'none' })
-    })
+  resetPersonalityForm(target) {
+    const form = PERSONALITY_FORMS[target.kind]
+    this._personalityTarget = null
+    this.setData({ [form.modal]: false, [form.input]: '', personalityPetName: '', promptTargetStage: '', personalityBusy: false })
+  },
+
+  async submitPersonality(e) {
+    const target = this._personalityTarget
+    const current = () => this._personalityTarget === target && this.ownsRewardSession(target.session)
+    if (!target || target.kind !== e.currentTarget.dataset.kind || target.busy || !current() || !this.data.campVisible) return
+    const form = PERSONALITY_FORMS[target.kind]
+    const text = this.data[form.input].trim()
+    if (!text) return wx.showToast({ title: '请输入' + form.label, icon: 'none' })
+    if (text.length > form.limit) return wx.showToast({ title: '最多' + form.limit + '个字哦', icon: 'none' })
+    const view = this._rewardView
+    const visible = () => current() && this.data.campVisible && this._rewardView === view
+    target.busy = true
+    this.setData({ personalityBusy: true })
+    try {
+      const receipt = await cloudApi[form.action]({ pet_id: target.petId, [form.field]: text })
+      if (!current()) return
+      if (receipt?.success !== true) throw new Error('保存结果待确认，请核对宠物档案')
+      if (this.data.campVisible) await this.loadData()
+      if (!current()) return
+      if (visible()) wx.showToast({ title: form.label + '已记录', icon: 'success' })
+      this.resetPersonalityForm(target)
+    } catch (error) {
+      if (visible()) wx.showToast({ title: (typeof error === 'string' ? error : error?.message) || '记录失败，请重试', icon: 'none' })
+    } finally {
+      if (current()) {
+        target.busy = false
+        this.setData({ personalityBusy: false })
+      }
+    }
   },
 
   // ===== 经验泉水系统 =====
@@ -1824,21 +1893,17 @@ Page({
     }
 
     // 处理孵化后性格输入
-    if (res.need_personality) {
+    if (res.hatched === true && res.need_personality && getPetId(res.pet) === petId) {
       setTimeout(function() {
         if (!current()) return
-        self.setData({ showPersonalityModal: true })
+        self.openPersonalityForm('description', session, petId, res.pet.name)
       }, 2000)
     }
 
     // P4：跨阶段升级时需要性格期望
     if (res.need_personality_prompt) {
-      self.setData({
-        showPersonalityPromptModal: true,
-        promptPetId: petId,
-        promptTargetStage: (res.stage_up && res.stage_up.name) || '',
-        personalityPromptText: '',
-      })
+      const pet = (self.data.petList || []).find(item => getPetId(item) === petId)
+      self.openPersonalityForm('prompt', session, petId, pet?.name, res.stage_up?.name)
     }
   },
 
@@ -1881,11 +1946,13 @@ Page({
 
   // V6: 打开蛋类型刷新弹窗（支持多宠物，通过 data-index 传入）
   openRefreshEggModal: function(e) {
+    const session = this.syncRewardSession()
+    if (!session || !this.data.campVisible || this._eggRefreshFlight) return
     var idx = e && e.currentTarget ? (e.currentTarget.dataset.index || 0) : this.data.currentSwiperIndex
     var displayPets = this.data.displayPets || []
     if (!displayPets[idx]) return wx.showToast({ title: '没有宠物', icon: 'none' })
     var pet = displayPets[idx]._raw
-    if (!pet) return wx.showToast({ title: '没有宠物', icon: 'none' })
+    if (!getPetId(pet)) return wx.showToast({ title: '没有宠物', icon: 'none' })
     if (pet.is_hatched === true) return wx.showToast({ title: '已孵化不能换哦', icon: 'none' })
 
     var SpeciesConfig = require('../../utils/speciesConfig')
@@ -1898,51 +1965,65 @@ Page({
       if (options[i].key === currentType) { currentIndex = i; break }
     }
 
+    this._eggRefreshTarget = { petId: getPetId(pet), session }
     this.setData({
       showRefreshModal: true,
       refreshEggOptions: options,
       refreshSelectedIndex: currentIndex,
-      _refreshTargetIndex: idx,  // 记录要刷新哪只宠物
     })
   },
 
   selectRefreshEggType: function(e) {
+    if (this._eggRefreshFlight) return
     this.setData({ refreshSelectedIndex: e.currentTarget.dataset.index })
   },
 
   confirmRefreshEgg: function() {
-    var idx = this.data.refreshSelectedIndex
-    var options = this.data.refreshEggOptions
-    console.log('[PetV6] confirmRefreshEgg idx=' + idx + ' options=', options)
-    if (!options || !options[idx]) return wx.showToast({ title: '请选择蛋类型', icon: 'none' })
+    return this.submitEggRefresh(false)
+  },
 
-    var targetIdx = this.data._refreshTargetIndex || 0
-    var displayPets = this.data.displayPets || []
-    if (!displayPets[targetIdx]) return
+  randomRefreshEgg: function() {
+    return this.submitEggRefresh(true)
+  },
 
-    var pet = displayPets[targetIdx]._raw
-    if (!pet) return
-
-    var targetType = options[idx].key
-    console.log('[PetV6] 确认更换 → targetType=' + targetType + ' pet[' + targetIdx + '].egg_type=' + (pet.egg_type || ''))
-    var self = this
-    self.setData({ showRefreshModal: false })
-
-    wx.showLoading({ title: '转换中...' })
-    cloudApi.refreshEgg({
-      pet_id: pet.id || pet._id,
-      target_egg_type: targetType,
-    }).then(function(res) {
-      wx.hideLoading()
-      wx.showToast({ title: res.message || '换好了！', icon: 'success' })
-      self.loadData()
-    }).catch(function(err) {
-      wx.hideLoading()
-      wx.showToast({ title: typeof err === 'string' ? err : '刷新失败', icon: 'none' })
-    })
+  async submitEggRefresh(random) {
+    const target = this._eggRefreshTarget
+    if (!target || !this.data.showRefreshModal || !this.data.campVisible || this._eggRefreshFlight ||
+        !this.ownsRewardSession(target.session)) return
+    const pet = this.data.petList.find(item => getPetId(item) === target.petId)
+    if (!pet || pet.is_hatched === true) {
+      this.closeRefreshModal()
+      return wx.showToast({ title: '这颗蛋已不可更换', icon: 'none' })
+    }
+    const type = this.data.refreshEggOptions[this.data.refreshSelectedIndex]?.key
+    if (!random && !type) return wx.showToast({ title: '请选择蛋类型', icon: 'none' })
+    const view = this._rewardView
+    this._eggRefreshFlight = target
+    this.setData({ refreshEggBusy: true })
+    let receipt, message
+    try {
+      receipt = await cloudApi.refreshEgg({ pet_id: target.petId, ...(!random && { target_egg_type: type }) })
+    } catch (error) {
+      message = typeof error === 'string' ? error : error?.message
+    }
+    try {
+      if (!this.ownsRewardSession(target.session)) return
+      this.closeRefreshModal()
+      if (this.data.campVisible) await this.loadData()
+      if (!this.ownsRewardSession(target.session) || !this.data.campVisible || this._rewardView !== view) return
+      const confirmed = receipt?.success === true
+      wx.showToast({ title: confirmed ? receipt.message || '换好了！' : message || '换蛋结果待确认，请核对当前蛋类型',
+        icon: confirmed ? 'success' : 'none' })
+    } finally {
+      if (this._eggRefreshFlight === target) {
+        this._eggRefreshFlight = null
+        if (this.ownsRewardSession(target.session)) this.setData({ refreshEggBusy: false })
+      }
+    }
   },
 
   closeRefreshModal: function() {
+    this._eggRefreshTarget = null
     this.setData({ showRefreshModal: false, refreshSelectedIndex: -1, refreshEggOptions: [] })
   },
 
@@ -2079,69 +2160,21 @@ Page({
     if (confirmed || !receipt) return starter ? this.loadGrowthPool() : this.loadBackpack()
   },
 
-  randomRefreshEgg: function() {
-    var pet = this.data.activePet
-    if (!pet) return wx.showToast({ title: '没有宠物', icon: 'none' })
-    if (pet.is_hatched === true) return wx.showToast({ title: '已孵化不能换哦', icon: 'none' })
-
-    var self = this
-    wx.showLoading({ title: '随机变换...' })
-    cloudApi.refreshEgg({
-      pet_id: pet.id || pet._id,
-      // 不传 target_egg_type → 随机
-    }).then(function(res) {
-      wx.hideLoading()
-      wx.showToast({ title: res.message || '换好了！', icon: 'success' })
-      self.loadData()
-    }).catch(function(err) {
-      wx.hideLoading()
-      wx.showToast({ title: typeof err === 'string' ? err : '刷新失败', icon: 'none' })
-    })
-  },
-
   // ===== P3：成长记录切换 =====
 
   toggleGrowthRecords: function() {
     this.setData({ showGrowthRecords: !this.data.showGrowthRecords })
   },
 
-  // ===== P4：性格期望弹窗 =====
-
-  submitPersonalityPrompt: function() {
-    var text = this.data.personalityPromptText.trim()
-    if (!text) {
-      return wx.showToast({ title: '请输入性格期望', icon: 'none' })
-    }
-    var self = this
-    cloudApi.setPersonalityPrompt({
-      pet_id: this.data.promptPetId,
-      prompt: text,
-    }).then(function(res) {
-      self.setData({
-        showPersonalityPromptModal: false,
-        personalityPromptText: '',
-      })
-      wx.showToast({ title: '性格期望已记录', icon: 'success' })
-      self.loadData()
-    }).catch(function(err) {
-      wx.showToast({ title: err.message || '设置失败', icon: 'none' })
-    })
-  },
-
-  closePersonalityPromptModal: function() {
-    this.setData({ showPersonalityPromptModal: false, personalityPromptText: '' })
-  },
-
-  onPersonalityPromptInput: function(e) {
-    this.setData({ personalityPromptText: e.detail.value })
-  },
-
   // ===== 宠物陪伴事件系统（V6 Phase 6）=====
 
   showEventDetail: function(e) {
-    var eventId = e.currentTarget.dataset.id
-    var event = this.data.unreadEvents.find(function(ev) { return ev.id === eventId })
+    const session = this._rewardSession
+    if (!session?.user || !this.ownsRewardSession(session) || !this.data.campVisible || this._petEventTarget) return
+    const { id, petId } = e.currentTarget.dataset
+    const event = this.data.unreadEvents.find(item => item.id === id && item._petId === petId)
     if (!event) return
+    this._petEventTarget = { session, id, petId, busy: false }
     this.setData({
       showEventModal: true,
       currentEvent: event,
@@ -2149,18 +2182,30 @@ Page({
     })
   },
 
-  closeEventModal: function() {
-    // 标记已读（使用事件自带的 _petId，确保找到正确的宠物）
-    if (this.data.currentEvent && !this.data.currentEvent.read) {
-      var evtPetId = this.data.currentEvent._petId
-        || this.data.activePetId
-        || (this.data.activePet && (this.data.activePet._id || this.data.activePet.id))
-      cloudApi.markEventRead({
-        pet_id: evtPetId,
-        event_id: this.data.currentEvent.id,
-      }).catch(function(){})
+  async closeEventModal() {
+    const target = this._petEventTarget
+    const current = () => this._petEventTarget === target && this.ownsRewardSession(target.session)
+    if (!target || target.busy || !current() || !this.data.campVisible) return
+    const view = this._rewardView
+    target.busy = true
+    this.setData({ eventReadBusy: true })
+    try {
+      const receipt = await cloudApi.markEventRead({ pet_id: target.petId, event_id: target.id })
+      if (!current()) return
+      if (receipt?.success !== true) throw new Error('已读结果待确认，请重试')
+      this._petEventTarget = null
+      this.setData({ showEventModal: false, currentEvent: null, eventContentLines: [], eventReadBusy: false,
+        unreadEvents: this.data.unreadEvents.filter(event => event.id !== target.id || event._petId !== target.petId) })
+      if (this.data.campVisible) await this.loadData()
+    } catch (error) {
+      if (current() && this.data.campVisible && this._rewardView === view) {
+        wx.showToast({ title: (typeof error === 'string' ? error : error?.message) || '已读结果待确认，请重试', icon: 'none' })
+      }
+    } finally {
+      if (current()) {
+        target.busy = false
+        this.setData({ eventReadBusy: false })
+      }
     }
-    this.setData({ showEventModal: false, currentEvent: null })
-    this.loadData() // 刷新移除已读
   },
 })

@@ -1,5 +1,5 @@
 const { describe } = require('./adjustmentPresentation')
-const { accountScope } = require('./userSession')
+const { accountScope } = require('../../../utils/userSession')
 const STATUS = { ready: '可以继续', running: '当前步骤处理中', failed: '本步未完成', cancelled: '已取消', awaiting_review: '草案与检查已保存', applied: '已应用到正式任务' }
 const LABELS = { manager: '森林管家', planner: '调整规划师', rules: '代码规则检查', review: 'AI审核师' }
 function sameSuggestion(a, b) {

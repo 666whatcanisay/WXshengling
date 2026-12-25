@@ -1,4 +1,5 @@
-const artRoot = '/pet-art/portrait/art/'
+const { CLOUD_ROOT } = require('./assetConfig')
+const { loadAssets } = require('./assets')
 const rigs = require('./rigs')
 const emptyRig = { body: '', blink: '', tail: '', ornament: '' }
 
@@ -27,15 +28,16 @@ Component({
   },
 
   observers: {
-    'species, form'(species, form) {
+    'species, form, theme, still'(species, form) {
       this.stopReaction()
       const layout = rigs[species] && rigs[species][form]
       this.setData({ layout: layout || emptyRig, motionError: false, stillError: false })
+      if (this._assetAttached) this.loadAssetUrls()
     },
   },
 
   data: {
-    artRoot,
+    assetUrls: {}, assetsReady: false, assetsError: false,
     layout: emptyRig,
     reacting: false,
     motionError: false,
@@ -44,13 +46,29 @@ Component({
   },
 
   lifetimes: {
+    attached() { this._assetAttached = true; this.loadAssetUrls() },
     detached() {
+      this._assetAttached = false
+      this._assetRequest = (this._assetRequest || 0) + 1
       clearTimeout(this.reactionTimer)
     },
   },
 
   methods: {
+    async loadAssetUrls() {
+      if (!this._assetAttached) return
+      const run = this._assetRequest = (this._assetRequest || 0) + 1
+      this.setData({ assetsReady: false, assetsError: false })
+      try {
+        const urls = await loadAssets(wx, { species: this.data.species, form: this.data.form, theme: this.data.theme, still: this.data.still }, CLOUD_ROOT)
+        if (!this._assetAttached || this._assetRequest !== run) return
+        this.setData({ assetUrls: urls, assetsReady: true, assetsError: false, motionError: false, stillError: false, ornamentErrors: {} })
+      } catch (_) {
+        if (this._assetAttached && this._assetRequest === run) this.setData({ assetsReady: false, assetsError: true })
+      }
+    },
     react() {
+      if (!this.data.assetsReady) { if (this.data.assetsError) return this.loadAssetUrls(); return }
       if (this.data.still || !this.data.active || this.data.reacting || this.data.motionError) return
       this.setData({ reacting: true })
       this.reactionTimer = setTimeout(() => this.stopReaction(), 1050)

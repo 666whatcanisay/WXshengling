@@ -1,0 +1,23 @@
+[Unit]
+Description=AI Forest personal Android task reminders
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/forest/reminders/current
+ExecStart=/opt/forest/runtime-node/current/bin/node --max-old-space-size=96 notify-server/server.cjs
+Environment=PORT=3081
+Environment=FOREST_API_URL=https://47.112.222.105/api
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=256M
+LimitNOFILE=2048
+
+[Install]
+WantedBy=multi-user.target

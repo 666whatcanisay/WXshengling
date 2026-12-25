@@ -1,0 +1,23 @@
+<view wx:if="{{visible}}" class="editor-mask" catchtap="close" catchtouchmove="noop">
+  <view class="editor-sheet" catchtap="noop">
+    <view class="editor-heading"><view><text class="editor-kicker">云端计划排期</text><text class="editor-title">{{draft.version ? '编辑排期' : '安排一个计划'}}</text></view><view class="editor-close" bindtap="close" aria-role="button" aria-label="关闭排期">×</view></view>
+    <scroll-view scroll-y class="editor-scroll">
+      <text class="field-label">计划名称</text>
+      <input class="field-input" value="{{title}}" placeholder="例如：早起、阅读、运动" maxlength="200" bindinput="onTitle" />
+      <view wx:if="{{goals.length}}"><text class="field-label">所属目标</text><picker range="{{goals}}" range-key="title" value="{{goalIndex}}" bindchange="onGoal"><view class="field-value">{{goals[goalIndex].title}}<text>›</text></view></picker></view>
+      <view class="field-columns"><view><text class="field-label">开始日期</text><picker mode="date" value="{{startDate}}" bindchange="onStartDate"><view class="field-value">{{startDate}}</view></picker></view><view><text class="field-label">开始时刻</text><picker mode="time" value="{{startTime}}" bindchange="onTime"><view class="field-value time-value">{{startTime}}</view></picker></view></view>
+      <text class="field-label">执行方式</text>
+      <view class="repeat-options"><button class="repeat-option {{repeatMode === 'once' ? 'option-selected' : ''}}" data-mode="once" bindtap="onRepeat">仅指定当天</button><button class="repeat-option {{repeatMode === 'weekly' ? 'option-selected' : ''}}" data-mode="weekly" bindtap="onRepeat">按星期重复</button></view>
+      <view wx:if="{{repeatMode === 'weekly'}}">
+        <view class="weekday-heading"><text class="field-label">每周哪几天执行</text><view><button class="preset-button" data-preset="weekdays" bindtap="onPreset">周一至周五</button><button class="preset-button" data-preset="everyday" bindtap="onPreset">每天</button></view></view>
+        <view class="weekday-options"><button wx:for="{{dayOptions}}" wx:key="day" class="weekday-option {{item.selected ? 'weekday-selected' : ''}}" data-day="{{item.day}}" bindtap="onDay" aria-label="星期{{item.name}}{{item.selected ? '已选' : '未选'}}">{{item.name}}</button></view>
+        <text class="field-label">任务截止日期（含当天）</text><picker mode="date" value="{{endDate}}" start="{{startDate}}" bindchange="onEndDate"><view class="field-value">{{endDate}}<text>选择截止日 ›</text></view></picker>
+        <text class="editor-note">{{startDate}} 至 {{endDate}}，每周所选星期 {{startTime}} 开始。可跨周、跨月持续执行；七格日历只展示本周，不限制任务期限。</text>
+      </view>
+      <text class="editor-note">保存后同账号跨设备读取。时间按北京时间；当前按日期展示计划，尚未自动生成每日打卡任务或开启手机提醒。</text>
+      <text wx:if="{{error}}" class="editor-error">{{error}}</text>
+      <button wx:if="{{isExisting}}" class="remove-preview" bindtap="remove" disabled="{{saving}}">{{draft.cloud ? '删除这条云端排期' : '移除此条本机预览'}}</button>
+    </scroll-view>
+    <button class="preview-button" bindtap="submit" disabled="{{saving}}" loading="{{saving}}">保存到云端</button>
+  </view>
+</view>

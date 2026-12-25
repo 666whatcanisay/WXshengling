@@ -19,9 +19,10 @@ function page(api = {}, resolveFile = fileID => ({ fileID, tempFileURL: 'https:/
       return { fileList: fileList.map(resolveFile).filter(Boolean) };
     } },
   }, { get: (object, key) => key in object ? object[key] : () => {} });
+  const app = { globalData: { currentOpenid: 'owner', userInfo: { id: 'account', openid: 'owner' } }, isOfflineMode: false };
   const context = vm.createContext({ Page(x) { definition = x; },
     require(name) { return name.endsWith('/cloudApi') ? api : localRequire(name); },
-    wx, getApp: () => ({ globalData: {}, isOfflineMode: false }), console: quiet,
+    wx, getApp: () => app, console: quiet,
     setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {},
   });
   vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
@@ -81,7 +82,7 @@ console.log = () => {};
   });
   assert.deepEqual(forms, ['baby', 'baby', 'youth', 'youth', 'adult', 'adult', 'perfect']);
   for (const form of new Set(forms)) for (const file of ['body', 'ear-tips', 'blink', 'still']) {
-    const image = fs.readFileSync(path.join(root, 'miniprogram/pet-art/portrait/art/lynx', form, file + '.png'));
+    const image = fs.readFileSync(path.join(root, 'assets/pet-portraits-v1/lynx', form, file + '.png'));
     assert.equal(image[25], 6, form + '/' + file + ' should have an alpha channel');
   }
   assert.equal(forest.buildDisplayPet(pet({ growth_value: undefined, stage: 'PERFECT' })).portrait.form, 'perfect');
@@ -115,14 +116,14 @@ console.log = () => {};
       ornament ??= card.portrait.theme;
       assert.equal(card.portrait.theme, ornament);
       assert.equal(forest.buildDisplayPet({ ...sample, growth_value, talent: 90 }).portrait.theme, 'base');
-      for (const name of ['body', 'blink']) checkPng(path.join(portraitRoot, 'art', id, form, name + '.png'));
+      for (const name of ['body', 'blink']) checkPng(path.join(root, 'assets/pet-portraits-v1', id, form, name + '.png'));
       if (id !== 'lynx') {
         const rig = rigs[id][form];
         assert.ok(rig.body && rig.blink && rig.ornament);
         if (id === 'hamster' || id === 'capybara') assert.equal(rig.tail, '');
         else {
           assert.ok(rig.tail);
-          checkPng(path.join(portraitRoot, 'art', id, 'tail.png'));
+          checkPng(path.join(root, 'assets/pet-portraits-v1', id, 'tail.png'));
         }
       }
       allPortraits.add(id + '/' + form);
@@ -168,13 +169,17 @@ console.log = () => {};
   assert.equal(p.data.activePet.id, 'third');
   assert.equal(p.data.profileData.name, '第三只');
   const pending = p.petInteract({ currentTarget: { dataset: { type: 'feed' } } });
+  assert.equal(p.data.interactionPetId, 'third');
   p.switchToPetByIndex(1);
   finishInteraction({ success: true, xp_earned: 10, new_bond: 52, new_level: 2, new_stage: 'ADULT', mood: 'normal' });
   await pending;
   assert.equal(p.data.activePet.id, 'second');
+  assert.equal(p.data.showFloatingFeedback, false);
   assert.equal(p.data.canAwaken, true);
   p._showFloatingFeedback('+5 XP');
   assert.equal(p.data.showFloatingFeedback, true);
+  assert.equal(p.data.floatingFeedback.text, '+5 XP');
+  assert.equal(p.data.floatingFeedback.petId, 'second');
   assert.equal(p.data.displayPets[2].portrait.form, 'baby');
   assert.equal(p.data.petList[2].bond, 52);
   assert.equal(p._refreshPetUI('third', { growth_value: 300 }), false);

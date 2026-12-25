@@ -1,0 +1,1 @@
+<rich-text class="chat-message-body" nodes="{{nodes}}" />

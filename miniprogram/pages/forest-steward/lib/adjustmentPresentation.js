@@ -1,4 +1,4 @@
-// Presentation only: actions still use the existing guarded workspace methods.
+// Subpackage presentation only: actions use the existing guarded workspace methods.
 function describe(d, contextMatches = true) {
   const run = d.adjustmentRun, w = d.adjustmentWorkspace
   const result = (phase, title, detail, action, label, disabled = false, stage = 0) => ({ phase, title, detail, action, label, disabled, stage })

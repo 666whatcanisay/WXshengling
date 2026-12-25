@@ -1,0 +1,18 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(__dirname,'../..');
+const output = path.join(root,'mobile/build/gateway');
+fs.mkdirSync(path.join(output,'business'),{recursive:true});
+const original = fs.readFileSync(path.join(root,'cloudfunctions/app/index.js'),'utf8');
+if ((original.match(/require\('wx-server-sdk'\)/g)||[]).length !== 1) throw new Error('Business SDK import changed; inspect before packaging');
+fs.writeFileSync(path.join(output,'business/index.js'),original.replace("require('wx-server-sdk')","require('../identity-cloud')"));
+fs.cpSync(path.join(root,'cloudfunctions/app/lib'),path.join(output,'business/lib'),{recursive:true});
+for(const name of ['index','auth','identity-cloud','reminders']) fs.copyFileSync(path.join(root,'mobile/gateway',name+'.cjs'),path.join(output,name+'.js'));
+fs.copyFileSync(path.join(root,'mobile/reminders/rules.cjs'),path.join(output,'reminder-rules.js'));
+fs.copyFileSync(path.join(root,'mobile/gateway/actions.json'),path.join(output,'actions.json'));
+fs.mkdirSync(path.join(output,'login-business'),{recursive:true});
+const loginSource=fs.readFileSync(path.join(root,'cloudfunctions/login/index.js'),'utf8');
+if ((loginSource.match(/require\('wx-server-sdk'\)/g)||[]).length!==1) throw new Error('Login SDK import changed');
+fs.writeFileSync(path.join(output,'login-business/index.js'),loginSource.replace("require('wx-server-sdk')","require('../identity-cloud')"));
+fs.writeFileSync(path.join(output,'package.json'),JSON.stringify({name:'forest-mobile-api',version:'0.1.0',main:'index.js',dependencies:{'wx-server-sdk':'~2.4.0'},engines:{node:'24.x'}},null,2));
+console.log('Mobile gateway packaged; original mini program functions untouched.');

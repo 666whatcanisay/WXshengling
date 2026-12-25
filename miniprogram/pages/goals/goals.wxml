@@ -1,28 +1,36 @@
 <template name="goal-tile">
-  <view class="goal-tile" bindtap="goDetail" data-id="{{goal.id}}">
+  <view class="goal-tile {{selectionMode ? 'goal-tile-selectable' : ''}} {{goal.isSelected ? 'goal-tile-selected' : ''}}"
+        bindtap="goDetail" catchlongpress="onGoalLongPress" data-id="{{goal.id}}"
+        aria-label="{{goal.title}}{{selectionMode ? (goal.isSelected ? '，已选中' : '，未选中') : ''}}">
     <view class="goal-tile-top">
       <text class="goal-emoji">{{goal.emoji || '🎯'}}</text>
-      <text class="goal-status">{{goal.statusLabel || '待开始'}}</text>
+      <view class="goal-tile-status">
+        <text class="goal-status">{{goal.statusLabel || '待开始'}}</text>
+        <view wx:if="{{selectionMode}}" class="goal-select-mark {{goal.isSelected ? 'goal-select-checked' : ''}}">
+          <text wx:if="{{goal.isSelected}}">✓</text>
+        </view>
+      </view>
     </view>
     <view class="goal-title-row">
       <text class="goal-title">{{goal.title}}</text>
-      <text class="goal-arrow" aria-hidden="true">›</text>
+      <text wx:if="{{!selectionMode}}" class="goal-arrow" aria-hidden="true">›</text>
     </view>
     <view class="goal-metrics">
       <text class="goal-days" aria-label="累计完成 {{goal.completed_days || 0}} 天，共 {{goal.target_days}} 天">{{goal.completed_days || 0}} / {{goal.target_days}} 天</text>
-      <button wx:if="{{goal.todayTasks.length}}" class="goal-task-toggle" catchtap="toggleGoalTasks"
+      <text wx:if="{{selectionMode && goal.todayTasks.length}}" class="goal-no-tasks">今日 {{goal.todayDoneCount}} / {{goal.todayTasks.length}}</text>
+      <button wx:elif="{{goal.todayTasks.length}}" class="goal-task-toggle" catchtap="toggleGoalTasks"
               data-id="{{goal.id}}" aria-expanded="{{expanded}}">
         今日 {{goal.todayDoneCount}} / {{goal.todayTasks.length}} {{expanded ? '▴' : '▾'}}
       </button>
       <text wx:else class="goal-no-tasks">今日无任务</text>
     </view>
-    <view wx:if="{{expanded && goal.todayTasks.length}}" class="today-tasks">
+    <view wx:if="{{!selectionMode && expanded && goal.todayTasks.length}}" class="today-tasks">
       <view wx:for="{{goal.todayTasks}}" wx:key="id" wx:for-item="task" class="task-item"
             catchtap="toggleTodayTask" data-goalid="{{goal.id}}" data-taskid="{{task.id}}">
         <view class="task-round-box {{task.done ? 'box-checked' : ''}}">
           <text wx:if="{{task.done}}" class="task-check-mark">✓</text>
         </view>
-        <text class="task-text {{task.done ? 'text-done' : ''}}">{{task.title}}</text>
+        <text class="task-text {{task.done ? 'text-done' : ''}}">{{task.start_time ? task.start_time + '　' : ''}}{{task.title}}</text>
       </view>
     </view>
   </view>
@@ -32,15 +40,66 @@
   <scroll-view scroll-y class="page-scroll" enhanced show-scrollbar="{{false}}">
     <view class="page-inner">
 
-  <!-- 标题栏 -->
   <view class="wood-title">
     <text class="wood-title-leaf">🌿</text>
     <text class="wood-title-text">目标看板</text>
     <text class="wood-title-leaf wood-title-leaf-right">🌿</text>
   </view>
+  <view class="week-calendar">
+    <view class="calendar-heading"><view><text class="week-title">本周计划</text><text class="calendar-range">{{weekRange}}</text></view><button class="today-button" bindtap="selectToday"><view class="today-mark" aria-hidden="true"></view>今天</button></view>
+    <view class="week-grid">
+      <view wx:for="{{weekDays}}" wx:key="date" class="calendar-day {{item.isSelected ? 'calendar-day-selected' : ''}}" data-date="{{item.date}}" bindtap="selectCalendarDate" aria-label="{{item.weekday}}{{item.dateLabel}}，{{item.state === 'ready' ? item.count + '项计划' : '尚未读取'}}{{item.isSelected ? '，已选择' : ''}}">
+        <text class="calendar-weekday">{{item.weekday}}</text>
+        <text class="calendar-date {{item.isToday ? 'calendar-date-today' : ''}}">{{item.shortDate}}</text>
+        <view class="day-block {{item.count ? 'day-block-filled' : 'day-block-empty'}} {{item.state !== 'ready' ? 'day-block-pending' : ''}}">
+          <view wx:for="{{item.segments}}" wx:key="key" wx:for-item="segment" class="day-segment"></view>
+          <text wx:if="{{item.state !== 'ready' && !item.count}}" class="day-block-status">{{item.state === 'error' ? '—' : '·'}}</text>
+        </view>
+        <text class="calendar-count {{item.count ? 'calendar-count-filled' : ''}}">{{item.state === 'ready' ? (item.count ? item.count + '项' : '空闲') : (item.state === 'error' ? '未读' : '…')}}</text>
+      </view>
+    </view>
+    <view class="calendar-legend"><text><text class="legend-square legend-empty"></text>无安排</text><text><text class="legend-square legend-filled"></text>每小格是一项任务</text><text wx:if="{{weekLoading}}" class="calendar-loading">更新中…</text></view>
+  </view>
+  <view wx:if="{{weekPreviewCount || weekPreviewError}}" class="preview-notice">{{weekPreviewError || '含本机排期预览，尚未同步到云端或手机提醒'}}</view>
+  <view wx:if="{{scheduleCloudError}}" class="preview-notice" bindtap="loadScheduleRules">{{scheduleCloudError}}</view>
+  <view class="agenda-section">
+    <view class="agenda-heading"><view><text class="agenda-title">{{selectedDayTitle}}</text><text class="agenda-summary">{{selectedDay.state === 'ready' ? selectedDay.count + '项安排，' + selectedDay.completedCount + '项已完成' : '读取当天安排'}}</text></view><button class="add-plan-button" bindtap="openPlanEditor">＋ 安排计划</button></view>
+    <view wx:if="{{selectedDay.state === 'error'}}" class="agenda-empty"><text>这一天的计划未能读取</text><button bindtap="loadWeekTasks">重新读取本周计划</button></view>
+    <view wx:elif="{{selectedDay.state !== 'ready'}}" class="agenda-empty"><text>正在读取这一天的计划…</text></view>
+    <view wx:elif="{{!selectedDay.count}}" class="agenda-empty"><view class="empty-calendar-lines"><view></view><view></view><view></view></view><text class="agenda-empty-title">这一天，留白也很好</text><text>还没有安排，先为自己留一段时间</text><button bindtap="openPlanEditor">安排这一日</button></view>
+    <view wx:else class="agenda-list">
+      <view wx:for="{{selectedDay.tasks}}" wx:key="key" class="agenda-row {{item.completed ? 'agenda-row-done' : ''}}" data-key="{{item.key}}" bindtap="openDailyTask">
+        <view class="agenda-time"><text>{{item.start_time || '待定'}}</text><text>{{item.start_time ? '开始' : '未设时间'}}</text></view>
+        <view class="agenda-track"><view class="agenda-dot"></view><view class="agenda-line"></view></view>
+        <view class="agenda-body"><view class="agenda-name-row"><text class="agenda-name">{{item.title}}</text><text wx:if="{{item.isPreview}}" class="agenda-preview-tag">{{item.isCloudPlan ? '云端排期' : '本机预览'}}</text><text wx:if="{{item.completed}}" class="agenda-status">已完成</text></view><text class="agenda-goal">{{item.goalTitle}}</text><text wx:if="{{item.ruleLabel}}" class="agenda-rule">{{item.ruleLabel}}</text></view>
+        <button class="agenda-edit" data-key="{{item.key}}" catchtap="editCalendarPlan">排期</button>
+      </view>
+    </view>
+  </view>
+  <button class="details-entry" bindtap="openDetailedTasks"><view class="details-entry-leading"><view class="details-entry-icon" aria-hidden="true"><view></view><view></view><view></view><view></view></view><view><text class="details-entry-title">详细任务</text><text class="details-entry-note">查看全部目标与任务进度</text></view></view><view class="details-entry-tail"><text class="details-entry-count">{{goals.length}}个目标</text><text class="details-entry-arrow" aria-hidden="true">›</text></view></button>
 
-  <!-- 新建按钮 -->
-  <button class="btn-leaf btn-add-goal" bindtap="showCreateForm">{{goalCreationPending ? '继续确认上次创建' : (goalCreationStorageError ? '重读本机记录' : '+ 新建目标')}}</button>
+    </view>
+  </scroll-view>
+
+  <view wx:if="{{showDetails}}" class="details-mask" bindtap="closeDetailedTasks" catchtouchmove="noop">
+    <view class="details-sheet" catchtap="noop">
+      <view class="details-heading"><view><text class="details-heading-label">目标与任务</text><text class="details-heading-title">详细任务</text></view><view class="details-close" bindtap="closeDetailedTasks" aria-role="button" aria-disabled="{{deletingGoals}}" aria-label="关闭详细任务">×</view></view>
+      <scroll-view scroll-y class="details-scroll" enhanced show-scrollbar="{{false}}"><view class="details-inner">
+
+  <!-- 原目标卡片与管理功能 -->
+  <button wx:if="{{!goalSelectionMode}}" class="btn-leaf btn-add-goal" bindtap="showCreateForm">{{goalCreationPending ? '继续确认上次创建' : (goalCreationStorageError ? '重读本机记录' : '+ 新建目标')}}</button>
+  <view wx:else class="goal-selection-bar">
+    <view class="goal-selection-heading">
+      <text class="goal-selection-title">已选 {{selectedGoalIds.length}} 项</text>
+      <button class="goal-selection-cancel" bindtap="cancelGoalSelection" disabled="{{deletingGoals}}">取消</button>
+    </view>
+    <view class="goal-selection-actions">
+      <button class="goal-selection-all" bindtap="selectAllGoals" disabled="{{deletingGoals}}">{{allVisibleGoalsSelected ? '取消全选' : '全选当前列表'}}</button>
+      <button class="goal-selection-delete" bindtap="confirmDeleteGoals" disabled="{{deletingGoals || !selectedGoalIds.length}}" loading="{{deletingGoals}}">{{deletingGoals ? '删除中 ' + goalDeleteProgress + '/' + goalDeleteTotal : '删除（' + selectedGoalIds.length + '）'}}</button>
+    </view>
+    <text class="goal-selection-hint">点按卡片勾选或取消；展开已完成目标后也可选择</text>
+  </view>
+  <text wx:if="{{goalDeletionMessage}}" class="goal-deletion-message">{{goalDeletionMessage}}</text>
   <text wx:if="{{goalCreationStorageError && !showForm}}" class="form-label">{{goalCreationStorageError}}</text>
 
   <!-- 空状态提示 -->
@@ -53,18 +112,22 @@
 
   <view wx:if="{{goals.length > completedGoalCount}}" class="goal-grid">
     <block wx:for="{{goals}}" wx:key="id">
-      <template wx:if="{{item.status !== 'done'}}" is="goal-tile" data="{{goal: item, expanded: expandedGoalId === item.id}}" />
+      <template wx:if="{{item.status !== 'done'}}" is="goal-tile" data="{{goal: item, expanded: expandedGoalId === item.id, selectionMode: goalSelectionMode}}" />
     </block>
   </view>
   <view wx:if="{{completedGoalCount}}">
-    <button class="completed-goals-toggle" bindtap="toggleCompletedGoals" aria-expanded="{{completedGoalsExpanded}}">
+    <button class="completed-goals-toggle" bindtap="toggleCompletedGoals" aria-expanded="{{completedGoalsExpanded}}" disabled="{{deletingGoals}}">
       <text>已完成目标 <text class="completed-goals-count">{{completedGoalCount}}</text></text>
       <text class="goal-arrow">{{completedGoalsExpanded ? '▴' : '▾'}}</text>
     </button>
     <view wx:if="{{completedGoalsExpanded}}" class="goal-grid">
       <block wx:for="{{goals}}" wx:key="id">
-        <template wx:if="{{item.status === 'done'}}" is="goal-tile" data="{{goal: item, expanded: expandedGoalId === item.id}}" />
+        <template wx:if="{{item.status === 'done'}}" is="goal-tile" data="{{goal: item, expanded: expandedGoalId === item.id, selectionMode: goalSelectionMode}}" />
       </block>
+    </view>
+  </view>
+
+      </view></scroll-view>
     </view>
   </view>
 
@@ -107,6 +170,5 @@
     </view>
   </view>
 
-    </view>
-  </scroll-view>
+  <schedule-editor id="week-editor" visible="{{showPlanner}}" draft="{{plannerDraft}}" goals="{{plannerGoals}}" saving="{{scheduleSaving}}" bind:close="closePlanEditor" bind:preview="savePlanPreview" bind:remove="removePlanPreview" />
 </view>

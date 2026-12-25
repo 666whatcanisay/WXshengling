@@ -78,7 +78,7 @@ test('task read failures keep forest inspiration available and a new owner ignor
   let resolveTasks
   const delayed = page({ goals: async () => [], tasks: () => new Promise(resolve => { resolveTasks = resolve }) })
   const open = delayed.p.openTool(tap({ tool: 'todoDraw' }))
-  delayed.app.globalData.currentOpenid = 'new'
+  delayed.app.globalData.userInfo = { id: 'recreated', openid: 'owner' }
   delayed.p.syncToolboxOwner()
   resolveTasks([])
   await open
@@ -87,6 +87,40 @@ test('task read failures keep forest inspiration available and a new owner ignor
   await empty.openTool(tap({ tool: 'todoDraw' }))
   assert.equal(empty.data.todoStatus, 'ready')
   assert.equal(empty.data.todoCount, 0)
+})
+
+test('Pomodoro and focus history recover only within the account that saved them', async () => {
+  const legacyTimer = { mode: 'focus5', task: { text: '旧任务' } }
+  const legacyHistory = [{ content: '旧宣言' }]
+  const storage = new Map([['forestPomodoro:owner', legacyTimer], ['focusOathHistory', legacyHistory]])
+  const original = page({}, storage)
+  await original.p.openTool(tap({ tool: 'focusOath' }))
+  assert.equal(original.p.data.focusHistory.length, 0)
+  assert.equal(original.p.data.pomodoroTask, null)
+  original.p.onFocusInput(input('账号自己的任务'))
+  original.p.generateFocusOath()
+  const oath = original.p.data.focusOath
+  original.p.saveFocusOath()
+  original.p.focusFromTool(tap({ text: '账号自己的任务' }))
+  original.p.startPomodoro()
+  const restored = page({}, storage)
+  await restored.p.openTool(tap({ tool: 'focusOath' }))
+  assert.equal(restored.p.data.focusHistory[0].content, oath)
+  assert.equal(restored.p.data.pomodoroRunning, true)
+  assert.equal(restored.p.data.pomodoroTask.text, '账号自己的任务')
+
+  original.app.globalData.userInfo = { id: 'recreated', openid: 'owner' }
+  original.p.pausePomodoro()
+  original.p.saveFocusOath()
+  await original.p.openTool(tap({ tool: 'focusOath' }))
+  assert.equal(original.p.data.focusHistory.length, 0)
+  assert.equal(original.p.data.pomodoroRunning, false)
+  assert.equal(original.p.data.pomodoroTask, null)
+  assert.equal(storage.size, 4)
+  assert.equal(storage.get('forestPomodoro:owner'), legacyTimer)
+  assert.equal(storage.get('focusOathHistory'), legacyHistory)
+  await restored.p.openTool(tap({ tool: 'pomodoro' }))
+  assert.equal(restored.p.data.pomodoroRunning, true)
 })
 
 test('name candidates open the existing goal form and preserve entered fields', () => {
@@ -123,7 +157,7 @@ test('capsule saves only show success on a receipt or recovered record and locke
   let persisted
   let reads = []
   const { p, options } = page({
-    saveCapsule: async request => { persisted = { ...request, _id: 'saved' }; throw Error('response lost') },
+    saveCapsuleOnce: async request => { persisted = { ...request, _id: 'saved' }; throw Error('response lost') },
     myCapsules: async () => reads,
   }, new Map(), 'ai/ai', clock)
   p.syncToolboxOwner()
@@ -133,6 +167,9 @@ test('capsule saves only show success on a receipt or recovered record and locke
   assert.equal(p.data.capsuleUnconfirmed, true)
   assert.equal(p.data.capsuleText, '未来的我')
   assert.equal(options.toasts.some(toast => toast.icon === 'success'), false)
+  reads = [{ ...persisted, request_id: 'other' }]
+  await p.loadCapsules()
+  assert.equal(p.data.capsuleUnconfirmed, true)
   reads = [persisted]
   await p.loadCapsules()
   assert.equal(p.data.capsuleSaved, true)

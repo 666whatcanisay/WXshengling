@@ -18,6 +18,7 @@ node_modules/
 .workbuddy-ai/
 .agents/skills/
 .migration/
+.playwright-cli/
 .env
 .env.*
 !.env.example

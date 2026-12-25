@@ -1,0 +1,13 @@
+{
+  "envId": "cloud1-d5gz9j6zh654f4b36",
+  "functionRoot": "build",
+  "functions": [{
+    "name": "mobile-api",
+    "runtime": "Nodejs24.11",
+    "handler": "index.main",
+    "timeout": 60,
+    "memorySize": 256,
+    "installDependency": false,
+    "description": "Android experience API; existing account authentication and business data"
+  }]
+}

@@ -5,7 +5,78 @@
 /* 滚动容器 */
 .page-scroll { height: 100vh; }
 /* 内容区内边距 */
-.page-inner { max-width: 720rpx; margin: 0 auto; padding: 20rpx 24rpx 150rpx; box-sizing: border-box; }
+.page-inner { max-width: 720rpx; margin: 0 auto; padding: 16rpx 24rpx 160rpx; box-sizing: border-box; }
+
+/* 本周计划：七个固定日期格，任务在格内纵向等分。 */
+.week-title { display: block; color: #2C4938; font-size: 34rpx; font-weight: 750; letter-spacing: 1rpx; }
+.today-button { width: 110rpx !important; box-sizing: border-box; flex-shrink: 0; display: flex; align-items: center; justify-content: center; gap: 10rpx; margin: 0; padding: 12rpx 0; color: #45634A; background: #FCFCF1; font-size: 23rpx; border: 1rpx solid #CDD5B9; border-radius: 999rpx; }
+.today-mark { width: 12rpx; height: 12rpx; border: 3rpx solid #B39953; border-radius: 50%; }
+.week-calendar { padding: 26rpx 16rpx 22rpx; border: 1rpx solid #E0E3C9; border-radius: 28rpx; background: #F2F1DF; box-shadow: 0 10rpx 28rpx rgba(17,40,26,.14); }
+.calendar-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 12rpx; gap: 14rpx; }
+.calendar-range { display: block; margin-top: 10rpx; color: #78856A; font-size: 23rpx; }
+.calendar-loading { margin-left: auto; color: #78856A; font-size: 20rpx; }
+.week-grid { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 5rpx; margin-top: 26rpx; }
+.calendar-day { min-width: 0; padding: 14rpx 4rpx 12rpx; border: 2rpx solid transparent; border-radius: 15rpx; text-align: center; }
+.calendar-day-selected { border-color: #B79C57; background: #FFFDF3; box-shadow: 0 4rpx 10rpx rgba(95,105,57,.08); }
+.calendar-weekday { display: block; color: #748369; font-size: 20rpx; white-space: nowrap; }
+.calendar-date { display: block; margin: 12rpx 0 16rpx; color: #37553E; font-size: 25rpx; font-weight: 750; }
+.calendar-date-today { color: #9B7C33; }
+.day-block { position: relative; height: 98rpx; border-radius: 8rpx; overflow: hidden; display: flex; flex-direction: column; gap: 4rpx; }
+.day-block-empty { background: #DFE7CE; }
+.day-block-filled { background: #E9EDD9; }
+.day-segment { flex: 1; min-height: 0; background: #2D6248; }
+.day-block-pending { opacity: .45; }
+.day-block-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #36543A; font-size: 26rpx; }
+.calendar-count { display: block; margin-top: 14rpx; color: #8A957C; font-size: 20rpx; }
+.calendar-count-filled { color: #3E6244; font-weight: 700; }
+.calendar-legend { display: flex; flex-wrap: wrap; gap: 12rpx 22rpx; margin: 18rpx 10rpx 0; padding-top: 18rpx; border-top: 1rpx solid #DBDFC9; color: #7F8D70; font-size: 20rpx; }
+.calendar-legend > text { display: flex; align-items: center; gap: 8rpx; }
+.legend-square { display: inline-block; width: 15rpx; height: 15rpx; border-radius: 3rpx; }
+.legend-empty { background: #DFE7CE; border: 1rpx solid #C6D4AE; }.legend-filled { background: #2D6248; }
+.preview-notice { margin: 17rpx 2rpx 0; color: #D9C591; font-size: 22rpx; line-height: 1.6; }
+.agenda-section { margin-top: 34rpx; }
+.agenda-heading { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; margin-bottom: 22rpx; }
+.agenda-title { display: block; color: #F2E5C6; font-size: 32rpx; font-weight: 700; }
+.agenda-summary { display: block; margin-top: 8rpx; color: #AFBFA4; font-size: 22rpx; }
+.add-plan-button { width: 164rpx !important; box-sizing: border-box; white-space: nowrap; flex-shrink: 0; margin: 0; padding: 14rpx 0; border: 1rpx solid #708365; border-radius: 14rpx; color: #E7D499; background: #3D5B46; font-size: 23rpx; }
+.agenda-list { padding: 22rpx 20rpx 0; border: 1rpx solid #5C775E; border-radius: 22rpx; background: #365642; }
+.agenda-row { display: flex; align-items: stretch; gap: 14rpx; min-height: 132rpx; padding-top: 6rpx; }
+.agenda-time { flex-shrink: 0; width: 100rpx; padding-top: 3rpx; }
+.agenda-time text:first-child { display: block; color: #EAD49C; font-size: 34rpx; font-weight: 700; }
+.agenda-time text:last-child { display: block; color: #A9BDA0; font-size: 20rpx; margin-top: 8rpx; }
+.agenda-track { width: 16rpx; display: flex; flex-direction: column; align-items: center; padding-top: 12rpx; }
+.agenda-dot { width: 12rpx; height: 12rpx; border: 3rpx solid #9DBB87; background: #314E3E; border-radius: 50%; flex-shrink: 0; }
+.agenda-line { flex: 1; width: 2rpx; margin-top: 8rpx; background: #5E7858; }.agenda-row:last-child .agenda-line { opacity: .3; }
+.agenda-body { flex: 1; min-width: 0; padding: 4rpx 0 28rpx; }
+.agenda-name-row { display: flex; align-items: center; gap: 10rpx; flex-wrap: wrap; }
+.agenda-name { color: #F3E8CD; font-size: 28rpx; font-weight: 600; overflow-wrap: break-word; }
+.agenda-goal, .agenda-rule { display: block; color: #B6C4A9; font-size: 22rpx; margin-top: 10rpx; }
+.agenda-preview-tag { flex-shrink: 0; border: 1rpx solid #887C4B; border-radius: 7rpx; padding: 2rpx 6rpx; color: #D8C488; font-size: 18rpx; }
+.agenda-status { border-radius: 7rpx; padding: 3rpx 8rpx; color: #C8D9B2; background: #49684A; font-size: 18rpx; }
+.agenda-edit { width: 80rpx !important; box-sizing: border-box; flex-shrink: 0; align-self: flex-start; margin: 0; padding: 8rpx 0; border: 1rpx solid #718366; border-radius: 10rpx; color: #D7DEBF; font-size: 22rpx; }
+.agenda-row-done .agenda-name { color: #BFCEB2; text-decoration: line-through; }
+.agenda-empty { padding: 20rpx 18rpx 30rpx; color: #AEBFA3; text-align: center; font-size: 23rpx; line-height: 1.7; }
+.agenda-empty text { display: block; }.agenda-empty-title { color: #D8DFC1; font-size: 27rpx; margin-bottom: 9rpx; }
+.agenda-empty button { width: auto !important; display: inline-block; margin-top: 18rpx; padding: 12rpx 24rpx; border: 1rpx solid #6D835D; border-radius: 999rpx; color: #D9D5AF; font-size: 23rpx; }
+.empty-calendar-lines { width: 60rpx; height: 48rpx; margin: 0 auto 20rpx; padding: 10rpx 12rpx; border: 2rpx solid #7D9569; border-radius: 8rpx; display: flex; flex-direction: column; justify-content: space-around; }
+.empty-calendar-lines view { height: 2rpx; width: 100%; background: #7D9569; }
+.details-entry { width: 100% !important; box-sizing: border-box; margin: 26rpx 0 0; padding: 24rpx 22rpx; display: flex; align-items: center; justify-content: space-between; gap: 14rpx; border: 1rpx solid #667B58; border-radius: 22rpx; background: #385541; text-align: left; }
+.details-entry-leading, .details-entry-tail { display: flex; align-items: center; gap: 16rpx; min-width: 0; }
+.details-entry-leading { flex: 1; }.details-entry-tail { flex-shrink: 0; gap: 12rpx; }
+.details-entry-icon { display: grid; grid-template-columns: repeat(2,1fr); gap: 5rpx; width: 30rpx; height: 30rpx; padding: 14rpx; border-radius: 15rpx; flex-shrink: 0; background: #496143; }
+.details-entry-icon view { background: #D8C287; border-radius: 2rpx; }
+.details-entry-title { display: block; color: #F0E2C0; font-size: 29rpx; font-weight: 700; }
+.details-entry-note { display: block; color: #B5C4A4; font-size: 20rpx; margin-top: 8rpx; }
+.details-entry-count { flex-shrink: 0; color: #DBCA95; font-size: 22rpx; }
+.details-entry-arrow { color: #D6C38E; font-size: 34rpx; }
+.calendar-heading button::after, .agenda-section button::after, .details-entry::after, .details-close::after { border: none; }
+.details-mask { position: fixed; inset: 0; z-index: 10010; display: flex; align-items: flex-end; background: rgba(12,31,22,.7); }
+.details-sheet { width: 100%; background: #304F40; border-top: 1rpx solid #7A8864; border-radius: 32rpx 32rpx 0 0; padding: 24rpx 24rpx calc(20rpx + env(safe-area-inset-bottom)); box-sizing: border-box; }
+.details-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 6rpx 20rpx; }
+.details-heading-label { display: block; color: #B5C5A7; font-size: 21rpx; letter-spacing: 2rpx; }
+.details-heading-title { display: block; color: #F3E6C8; font-size: 35rpx; font-weight: 700; margin-top: 7rpx; }
+.details-close { width: 64rpx; height: 64rpx; margin: 0; display: flex; align-items: center; justify-content: center; font-size: 44rpx; color: #CCD6B8; }
+.details-scroll { height: 65vh; }.details-inner { padding: 0 2rpx 28rpx; }
 
 /* ===== 目标看板 ===== */
 .wood-title {
@@ -38,6 +109,24 @@
 .completed-goals-toggle { width: 100%; min-height: 82rpx; margin: 10rpx 0; padding: 0 6rpx; border-radius: 0; border-bottom: 1rpx solid #4E6B5B; color: #D4DCC8; font-size: 26rpx; text-align: left; }
 .completed-goals-count { margin-left: 10rpx; color: #DECA98; }
 
+/* 长按进入目标选择，沿用森林配色。 */
+.goal-selection-bar { position: sticky; top: 0; z-index: 5; padding: 18rpx 20rpx; margin-bottom: 24rpx; border: 1rpx solid #8D834D; border-radius: 20rpx; background: #314E41; box-shadow: 0 6rpx 18rpx rgba(0,0,0,0.15); }
+.goal-selection-heading, .goal-selection-actions, .goal-tile-status { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
+.goal-selection-title { color: #F5E6C8; font-size: 28rpx; font-weight: 700; }
+.goal-selection-cancel { margin: 0; padding: 8rpx 0 8rpx 20rpx; color: #D5DFC9; font-size: 25rpx; }
+.goal-selection-actions { margin-top: 12rpx; }
+.goal-selection-all, .goal-selection-delete { flex: 1; min-height: 72rpx; margin: 0; padding: 12rpx 10rpx; display: flex; align-items: center; justify-content: center; border-radius: 14rpx; font-size: 25rpx; font-weight: 600; }
+.goal-selection-all { background: #49634E; color: #E8D6A1; }
+.goal-selection-delete { background: #A34F43; color: #FFF3E6; }
+.goal-selection-bar button::after { border: none; }
+.goal-selection-bar button[disabled] { opacity: 0.5; }
+.goal-selection-hint { display: block; margin-top: 14rpx; color: #BDCCB3; font-size: 22rpx; line-height: 1.5; }
+.goal-deletion-message { display: block; margin-bottom: 22rpx; color: #F3CC9C; font-size: 24rpx; line-height: 1.6; }
+.goal-tile-selected { border-color: #E9C86B; background: #48684F; box-shadow: inset 0 0 0 2rpx #E9C86B; }
+.goal-tile-selectable .goal-status { font-size: 20rpx; }
+.goal-select-mark { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 32rpx; height: 32rpx; border: 2rpx solid #A8B99D; border-radius: 8rpx; color: #314A37; font-size: 24rpx; font-weight: 800; }
+.goal-select-checked { border-color: #E9C86B; background: #E9C86B; }
+
 /* ===== 空状态 ===== */
 .empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 100rpx 40rpx 160rpx; }
 .empty-icon { font-size: 100rpx; margin-bottom: 20rpx; opacity: 0.75; animation: float 3s ease-in-out infinite; }
@@ -63,7 +152,7 @@
 .task-text.text-done { color: #8B9A7D; text-decoration: line-through; text-decoration-color: #8B9A7D; }
 
 /* ===== 表单覆盖层（毛玻璃效果） ===== */
-.form-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(45,74,62,0.8); backdrop-filter: blur(12rpx); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 40rpx; }
+.form-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(45,74,62,0.8); backdrop-filter: blur(12rpx); display: flex; align-items: center; justify-content: center; z-index: 10020; padding: 40rpx; }
 
 /* 表单弹窗 — 木纹模态框 */
 .form-modal { width: 100%; max-height: 80vh; overflow-y: auto; padding: 36rpx 28rpx; box-shadow: 0 16rpx 48rpx rgba(0,0,0,0.35); }

@@ -32,11 +32,11 @@
   </button>
 </template>
 <template name="planner-draft-status">
-  <view wx:if="{{!publicationPending}}" class="planner-draft-status">
-    <text class="planner-draft-heading">{{draftSource === 'local_template' ? '本地规则模板 · 非模型生成' : draftSource === 'model' ? '模型生成 · 可继续编辑' : '计划草案'}}</text>
-    <text class="planner-draft-caption">{{draftCloudState === 'saved' ? '已保存到云端 · 版本 ' + cloudDraftRevision : draftCloudState === 'saving' ? '正在保存，请稍候' : draftCloudState === 'loading' ? '正在读取草案' : draftCloudState === 'dirty' ? '有本机修改，尚未保存到云端' : draftCloudState === 'conflict' ? '版本冲突 · 本机修改已保留' : draftCloudState === 'error' ? '云端状态未确认，请查看提示' : '可恢复云端草案，未发布前不会创建任务'}}</text>
+  <view wx:if="{{!publicationPending}}" class="planner-draft-status {{compact ? 'planner-draft-compact' : ''}}">
+    <button wx:if="{{compact}}" class="planner-draft-toggle" bindtap="togglePlannerDraftStatus" aria-expanded="{{expanded}}"><view class="planner-draft-copy"><text class="planner-draft-heading">{{draftSource === 'local_template' ? '本地规则模板 · 非模型生成' : draftSource === 'model' ? '模型生成 · 可继续编辑' : '计划草案'}}</text><text class="planner-draft-caption">{{draftCloudState === 'saved' ? '已保存 · 版本 ' + cloudDraftRevision : draftCloudState === 'saving' ? '正在保存…' : draftCloudState === 'loading' ? '正在读取…' : draftCloudState === 'dirty' ? '有未保存的修改' : draftCloudState === 'conflict' ? '版本冲突 · 本机修改已保留' : draftCloudState === 'error' ? '云端状态待确认' : '未发布前不会创建任务'}}</text></view><text class="planner-draft-chevron">{{expanded ? '收起' : '展开'}} {{expanded ? '−' : '+'}}</text></button>
+    <block wx:else><text class="planner-draft-heading">{{draftSource === 'local_template' ? '本地规则模板 · 非模型生成' : draftSource === 'model' ? '模型生成 · 可继续编辑' : '计划草案'}}</text><text class="planner-draft-caption">{{draftCloudState === 'saved' ? '已保存到云端 · 版本 ' + cloudDraftRevision : draftCloudState === 'saving' ? '正在保存，请稍候' : draftCloudState === 'loading' ? '正在读取草案' : draftCloudState === 'dirty' ? '有本机修改，尚未保存到云端' : draftCloudState === 'conflict' ? '版本冲突 · 本机修改已保留' : draftCloudState === 'error' ? '云端状态未确认，请查看提示' : '可恢复云端草案，未发布前不会创建任务'}}</text></block>
     <text wx:if="{{draftCloudError}}" class="planner-draft-warning">{{draftCloudError}}</text>
-    <view class="planner-draft-actions">
+    <view wx:if="{{!compact || expanded}}" class="planner-draft-actions">
       <button wx:if="{{hasDraft}}" bindtap="openPlannerWorkspace">查看草案</button>
       <button wx:if="{{hasDraft}}" bindtap="savePlannerDraft" disabled="{{draftCloudState === 'saving' || draftCloudState === 'loading'}}">{{draftCloudState === 'saved' ? '再存一版' : '保存草案'}}</button>
       <button bindtap="recoverCloudPlannerDraft" disabled="{{draftCloudState === 'saving' || draftCloudState === 'loading'}}">恢复云端稿</button>
@@ -49,7 +49,7 @@
     <view class="page-inner">
 
   <!-- 返回按钮 + 生成计划（规划师模式专用） -->
-  <view wx:if="{{mode !== 'menu'}}" class="top-bar-row">
+  <view wx:if="{{mode !== 'menu' && mode !== 'plan'}}" class="top-bar-row">
     <view class="back-bar" bindtap="switchMode" data-mode="menu">
       <text class="back-icon">🔙</text>
       <text class="back-text">返回 AI 首页</text>
@@ -195,16 +195,14 @@
   </view>
 
   <!-- ==================== 规划师模式（对话式 Agent） ==================== -->
-  <view wx:elif="{{mode === 'plan'}}" class="mode-container plan-chat-mode">
-    <view class="wood-title">
-      <text class="wood-title-leaf">🌿</text><text class="wood-title-text">📋 AI 规划师</text><text class="wood-title-leaf">🌿</text>
-      <view wx:if="{{planMessages.length > 0}}" class="plan-reset-btn" bindtap="resetPlanChat">
-        <text class="plan-reset-icon">🔄</text>
-        <text class="plan-reset-text">重新开始</text>
-      </view>
+  <view wx:elif="{{mode === 'plan'}}" class="mode-container plan-chat-mode {{planKeyboard ? 'planner-keyboard-open' : ''}}" style="{{planKeyboard ? 'bottom:' + planKeyboard + 'px' : ''}}">
+    <view class="planner-chat-header">
+      <button class="planner-back" bindtap="switchMode" data-mode="menu" aria-label="返回AI伙伴">‹</button><text class="planner-chat-title">AI 规划师</text>
+      <button wx:if="{{planMessages.length > 0}}" class="planner-header-action" bindtap="resetPlanChat">重新开始</button>
+      <button class="planner-header-action planner-generate" bindtap="generatePlanTasks">生成计划</button>
     </view>
 
-    <template is="planner-draft-status" data="{{draftCloudState, draftCloudError, draftSource, cloudDraftRevision, draftBackupAvailable, publicationPending, hasDraft: !!plannerState.generatedGoal}}" />
+    <template is="planner-draft-status" data="{{draftCloudState, draftCloudError, draftSource, cloudDraftRevision, draftBackupAvailable, publicationPending, hasDraft: !!plannerState.generatedGoal, compact: true, expanded: plannerDraftExpanded}}" />
     <!-- 规划信息卡片 -->
     <view wx:if="{{mode === 'plan' && plannerState.goalContext.what}}" class="plan-info-card">
       <view class="plan-info-row">
@@ -228,23 +226,22 @@
       <!-- 对话消息区 -->
       <scroll-view scroll-y class="plan-chat-messages" enhanced show-scrollbar="{{false}}" scroll-top="{{planScrollTop}}">
         <view wx:for="{{planMessages}}" wx:key="index" class="plan-msg {{item.role === 'user' ? 'plan-msg-user' : 'plan-msg-ai'}}">
-          <view wx:if="{{item.role === 'ai'}}" class="plan-msg-avatar">📋</view>
+          <view wx:if="{{item.role !== 'user'}}" class="plan-msg-avatar">AI</view>
           <view class="plan-msg-bubble {{item.role === 'user' ? 'plan-bubble-user' : 'plan-bubble-ai'}}">
-            <text>{{item.content}}</text>
+            <text wx:if="{{item.role === 'user'}}">{{item.content}}</text><chat-message wx:else content="{{item.content}}" />
             <text wx:if="{{item.streaming}}" class="typing-cursor">|</text>
           </view>
         </view>
         <!-- AI 正在思考 -->
         <view wx:if="{{plannerState.loading}}" class="plan-msg plan-msg-ai">
-          <view class="plan-msg-avatar">📋</view>
+          <view class="plan-msg-avatar">AI</view>
           <view class="plan-msg-bubble plan-bubble-ai plan-thinking">思考中...</view>
         </view>
       </scroll-view>
 
       <!-- 输入区 -->
       <view class="plan-chat-input-row">
-        <input class="wood-chat-input" placeholder="说说你的目标..." value="{{planInput}}" maxlength="1200" bindinput="onPlanChatInput" confirm-type="send" bindconfirm="sendPlanMessage" disabled="{{plannerState.loading}}" />
-        <button class="plan-send-btn" bindtap="sendPlanMessage" disabled="{{plannerState.loading || !planInput}}">发送</button>
+        <chat-composer value="{{planInput}}" placeholder="说说你想达成的目标…" maxlength="{{1200}}" locked="{{plannerState.loading}}" sendable="{{!!planInput && !plannerState.loading}}" bindinput="onPlanChatInput" bindsend="sendPlanMessage" bindkeyboard="onPlannerKeyboard" bindblur="onPlannerKeyboardClose" />
       </view>
 
       <!-- 生成任务按钮（规划阶段显示） -->
@@ -627,9 +624,10 @@
     <view class="card-solid capsule-card">
       <text class="mode-desc">给 30 天后的自己写一封信，到期回工具箱打开。</text>
       <view wx:if="{{!capsuleSaved}}">
-        <textarea class="wood-textarea" placeholder="30 天后，我想看看自己坚持了什么…" value="{{capsuleText}}" bindinput="onCapsuleInput" disabled="{{capsuleSaving}}" auto-height maxlength="200" />
-        <button class="btn-leaf" bindtap="saveCapsule" loading="{{capsuleSaving}}" disabled="{{capsuleSaving || capsuleLoading}}">{{capsuleUnconfirmed ? '再次尝试封存' : '⏳ 封存胶囊'}}</button>
-        <text wx:if="{{capsuleUnconfirmed}}" class="tool-hint">上次封存结果待确认，原文已保留。可先刷新列表核对。</text>
+        <textarea class="wood-textarea" placeholder="30 天后，我想看看自己坚持了什么…" value="{{capsuleText}}" bindinput="onCapsuleInput" disabled="{{capsuleSaving || capsuleUnconfirmed}}" auto-height maxlength="200" />
+        <button class="btn-leaf" bindtap="saveCapsule" loading="{{capsuleSaving}}" disabled="{{capsuleSaving || capsuleLoading}}">{{capsuleUnconfirmed ? '继续确认原胶囊' : '⏳ 封存胶囊'}}</button>
+        <text wx:if="{{capsuleUnconfirmed}}" class="tool-hint">上次封存结果待确认，原文和开启时间已保留。</text>
+        <text wx:if="{{capsuleStorageError}}" class="tool-hint">{{capsuleStorageError}}</text>
       </view>
 
       <view wx:if="{{capsuleSaved}}" class="capsule-saved-view">
@@ -827,8 +825,7 @@
         </view>
         <view wx:if="{{pcListen}}" class="pc-meta pc-listening">{{pcPet.name}}在听。说完后再一起回应。</view>
         <view class="pc-input-row">
-          <input class="pc-input" value="{{pcInput}}" maxlength="320" placeholder="和{{pcPet.name}}说点什么…" confirm-type="send" adjust-position="{{false}}" bindkeyboardheightchange="pcKeyboardChange" bindblur="pcKeyboardClose" bindinput="pcInput" bindconfirm="pcSend" />
-          <button class="pc-send" disabled="{{!pcReady || (!pcInput && (!pcQueue.length || pcListen || pcSending || pcStatus))}}" bindtap="pcSend">发送</button>
+          <chat-composer value="{{pcInput}}" maxlength="{{320}}" placeholder="和{{pcPet.name}}说点什么…" sendable="{{pcReady && (!!pcInput || (pcQueue.length && !pcListen && !pcSending && !pcStatus))}}" allowempty="{{!!pcQueue.length}}" bindinput="pcInput" bindsend="pcSend" bindkeyboard="pcKeyboardChange" bindblur="pcKeyboardClose" />
         </view>
       </view>
       </block>

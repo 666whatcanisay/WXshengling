@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AI自律森林</string>
+    <string name="title_activity_main">AI自律森林</string>
+    <string name="package_name">cn.forest.selfdiscipline</string>
+    <string name="custom_url_scheme">cn.forest.selfdiscipline</string>
+</resources>

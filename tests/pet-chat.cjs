@@ -18,6 +18,8 @@ const tap = dataset => ({ currentTarget: { dataset } })
 const input = value => ({ detail: { value } })
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { resolve, promise } }
 const clone = value => JSON.parse(JSON.stringify(value))
+const workspaceApp = { globalData: { currentOpenid: 'owner', userInfo: { id: 'account' } } }
+const workspaceKey = (account, petId) => 'forest:pet-chat:v2:' + JSON.stringify([JSON.stringify(['owner', account]), petId])
 
 function fixture(t, model, seed = {}, observeUsage) {
   let at = start
@@ -140,7 +142,7 @@ test('an opted-in return mentions one confirmed note once, without a model call'
 test('page holds listening messages until asked to reply and keeps delayed replies out of another pet', async t => {
   const { service, prompts } = fixture(t)
   const storage = new Map(), requests = []
-  const app = { globalData: { currentOpenid: 'owner' } }
+  const app = workspaceApp
   const unwrap = promise => promise.then(result => {
     if (result.code) throw new Error(result.message)
     return clone(result.data)
@@ -187,7 +189,7 @@ test('three normal sends share one request and a lost response recovers without 
     petChatChange: data => unwrap(service.change('owner', data)),
     petChatSend: async data => { requests.push(data); await unwrap(service.send('owner', data)); throw new Error('丢响应') },
   }
-  const { data, methods } = createWorkspace({ getApp: () => ({ globalData: { currentOpenid: 'owner' } }), cloudApi: api,
+  const { data, methods } = createWorkspace({ getApp: () => workspaceApp, cloudApi: api,
     wx: { getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, clone(value)), showToast() {} } })
   const p = { ...methods, data: { ...data, mode: 'chat' }, setData(values) { Object.assign(this.data, values) } }
   t.after(() => p.pausePetChat())
@@ -234,7 +236,7 @@ test('sending a full recovered batch keeps the new text in the composer', async 
       return unwrap(service.send('owner', data))
     },
   }
-  const { data, methods } = createWorkspace({ getApp: () => ({ globalData: { currentOpenid: 'owner' } }), cloudApi: api,
+  const { data, methods } = createWorkspace({ getApp: () => workspaceApp, cloudApi: api,
     wx: { getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, clone(value)), showToast() {} } })
   const p = { ...methods, data: { ...data, mode: 'chat' }, setData(values) { Object.assign(this.data, values) } }
   t.after(() => p.pausePetChat())
@@ -291,7 +293,7 @@ test('an older cloud function still opens real pet profiles, and detecting the n
   global.wx = wx
   t.after(() => { global.wx = native })
   const cloudApi = require('../miniprogram/utils/cloudApi')
-  const { data, methods } = createWorkspace({ getApp: () => ({ globalData: { currentOpenid: 'owner' } }), cloudApi, wx })
+  const { data, methods } = createWorkspace({ getApp: () => workspaceApp, cloudApi, wx })
   const p = { ...methods, data: { ...data, mode: 'chat' }, setData(values) { Object.assign(this.data, values) } }
   t.after(() => p.pausePetChat())
   await p.enterPetChat()
@@ -323,7 +325,7 @@ test('the normal entry shows pet cards before opening chat and returning preserv
   const { service } = fixture(t, null, { pets: [pet('lynx'), pet('egg', 'owner', { is_hatched: false })] })
   const storage = new Map(), reads = []
   const unwrap = async result => clone((await result).data)
-  const { data, methods } = createWorkspace({ getApp: () => ({ globalData: { currentOpenid: 'owner' } }),
+  const { data, methods } = createWorkspace({ getApp: () => workspaceApp,
     wx: { getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, clone(value)) },
     cloudApi: { petChatPets: () => unwrap(service.pets('owner')), petChatChange: value => unwrap(service.change('owner', value)),
       petChatGet: value => { reads.push(value.pet_id); return unwrap(service.get('owner', value)) } } })
@@ -392,7 +394,7 @@ test('a request absent from the receipt lookup can retry the exact original id',
       return unwrap(service.send('owner', data))
     },
   }
-  const { data, methods } = createWorkspace({ getApp: () => ({ globalData: { currentOpenid: 'owner' } }), cloudApi,
+  const { data, methods } = createWorkspace({ getApp: () => workspaceApp, cloudApi,
     wx: { getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, clone(value)) } })
   const p = { ...methods, data: { ...data, mode: 'chat' }, setData(values) { Object.assign(this.data, values) } }
   t.after(() => p.pausePetChat())
@@ -421,7 +423,7 @@ test('typing the next line extends the batch only up to its bound and keyboard s
     petChatChange: data => unwrap(service.change('owner', data)),
     petChatSend(data) { calls.push(data); return new Promise(() => {}) },
   }
-  const { data, methods } = createWorkspace({ getApp: () => ({ globalData: { currentOpenid: 'owner' } }), cloudApi,
+  const { data, methods } = createWorkspace({ getApp: () => workspaceApp, cloudApi,
     wx: { getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, clone(value)) } })
   const p = { ...methods, data: { ...data, mode: 'chat' }, setData(values) { Object.assign(this.data, values) } }
   t.after(() => p.pausePetChat())
@@ -611,13 +613,79 @@ test('hatch handoff selects the revealed pet for the same account and starts onl
   assert.equal(prompts.length, 0)
 })
 
+test('a delayed pet list cannot populate a recreated account with the same WeChat identity', async t => {
+  const app = { globalData: { currentOpenid: 'owner', userInfo: { id: 'account' } } }
+  const delayed = deferred()
+  const { data, methods } = createWorkspace({ getApp: () => app, wx: {}, cloudApi: {
+    petChatPets: () => app.globalData.userInfo.id === 'account' ? delayed.promise : [{ ...pet('new-pet'), id: 'new-pet' }],
+  } })
+  const p = { ...methods, data: { ...data, mode: 'chat' }, setData(values) { Object.assign(this.data, values) } }
+  t.after(() => p.pausePetChat(true))
+  const loading = p.enterPetChat()
+  app.globalData.userInfo = { id: 'recreated' }
+  delayed.resolve([{ ...pet('old-pet'), id: 'old-pet' }])
+  await loading
+  assert.deepEqual(p.data.pcPets, [])
+  await p.enterPetChat('', true)
+  assert.deepEqual(p.data.pcPets.map(item => item.id), ['new-pet'])
+})
+
+test('chat drafts and late replies are isolated by account and login session', async t => {
+  const { service } = fixture(t)
+  const legacyKey = 'forest:pet-chat:v1:owner:lynx'
+  const legacy = { input: '无法核实归属的旧稿', generation: 1 }
+  const storage = new Map([[legacyKey, legacy]])
+  const app = { globalData: { currentOpenid: 'owner', userInfo: { id: 'account' } } }
+  const response = deferred()
+  let sent
+  const unwrap = async result => clone((await result).data)
+  const { data, methods } = createWorkspace({ getApp: () => app,
+    wx: { getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, clone(value)) },
+    cloudApi: { petChatPets: () => unwrap(service.pets('owner')), petChatGet: value => unwrap(service.get('owner', value)),
+      petChatChange: value => unwrap(service.change('owner', value)), petChatSend: value => { sent = value; return response.promise } } })
+  const page = () => ({ ...methods, data: { ...data, mode: 'chat' }, setData(values) { Object.assign(this.data, values) } })
+  const first = page()
+  t.after(() => first.pausePetChat(true))
+  await first.enterPetChat('lynx')
+  assert.equal(first.data.pcInput, '')
+  await first.pcBegin()
+  first.pcInput(input('还在吗？'))
+  first.pcSend()
+  first.pcInput(input('原账号的未发送草稿'))
+  assert.ok(sent.request_id)
+
+  app.globalData.userInfo = { id: 'recreated' }
+  first.pcInput(input('过期的输入事件'))
+  await first.enterPetChat('lynx', true)
+  assert.equal(first.data.pcInput, '')
+  assert.deepEqual(first.data.pcPending, [])
+  first.pcInput(input('新账号的草稿'))
+
+  app.globalData.userInfo = { id: 'account' }
+  const restarted = page()
+  t.after(() => restarted.pausePetChat(true))
+  await restarted.enterPetChat('lynx')
+  assert.equal(restarted.data.pcInput, '原账号的未发送草稿')
+  assert.deepEqual(restarted.data.pcPending, ['还在吗？'])
+  restarted.pcInput(input('重新登录后的编辑'))
+  response.resolve(await unwrap(service.send('owner', sent)))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(storage.get(workspaceKey('account', 'lynx')).input, '重新登录后的编辑')
+  assert.equal(storage.get(workspaceKey('recreated', 'lynx')).input, '新账号的草稿')
+  assert.deepEqual(storage.get(legacyKey), legacy)
+  await restarted.pcCheck()
+  assert.deepEqual(restarted.data.pcTurns[0].messages, ['还在吗？'])
+  assert.deepEqual(restarted.data.pcPending, [])
+  assert.equal(restarted.data.pcInput, '重新登录后的编辑')
+})
+
 test('the legacy restart prompt keeps the local draft on cancel and clears it on confirmation', async t => {
   const { service } = fixture(t)
   await change(service, 'note', { revision: 0, text: '旧待续' })
-  const storage = new Map([['forest:pet-chat:v1:owner:lynx', { input: '旧草稿', generation: 1 }]])
+  const storage = new Map([[workspaceKey('account', 'lynx'), { input: '旧草稿', generation: 1 }]])
   let dialog
   const unwrap = async result => clone((await result).data)
-  const { data, methods } = createWorkspace({ getApp: () => ({ globalData: { currentOpenid: 'owner' } }),
+  const { data, methods } = createWorkspace({ getApp: () => workspaceApp,
     wx: { getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, clone(value)), showModal: value => { dialog = value } },
     cloudApi: { petChatPets: () => unwrap(service.pets('owner')), petChatGet: value => unwrap(service.get('owner', value)),
       petChatChange: value => unwrap(service.change('owner', value)) } })
@@ -637,5 +705,5 @@ test('the legacy restart prompt keeps the local draft on cancel and clears it on
   assert.equal(p.data.pcInput, '')
   assert.match(p.data.pcFirstLine, /是你把我从蛋里养大的吗？我该怎么叫你呀？/)
   assert.equal(p.data.pcNote, null)
-  assert.equal(storage.get('forest:pet-chat:v1:owner:lynx').input, '')
+  assert.equal(storage.get(workspaceKey('account', 'lynx')).input, '')
 })

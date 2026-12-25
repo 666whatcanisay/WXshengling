@@ -11,7 +11,7 @@
     </view>
 
   <!-- 统计概览卡片 -->
-  <view class="card-solid stats-overview">
+  <view wx:if="{{!loading && !loadError}}" class="card-solid stats-overview">
     <view class="stats-grid">
       <view class="stat-box">
         <text class="stat-number">{{stats.totalCount}}</text>
@@ -19,8 +19,8 @@
       </view>
       <view class="stat-divider"></view>
       <view class="stat-box">
-        <text class="stat-number highlight">{{stats.totalXp}}</text>
-        <text class="stat-text">总经验值</text>
+        <text class="stat-number highlight">{{stats.unlockedCount}}</text>
+        <text class="stat-text">已解锁</text>
       </view>
       <view class="stat-divider"></view>
       <view class="stat-box">
@@ -84,14 +84,18 @@
 
       <!-- 经验/状态 -->
       <view class="achieve-footer">
-        <text wx:if="{{item.unlocked_at}}" class="achieve-xp">+{{item.xp_reward}} XP ✨</text>
+        <text wx:if="{{item.unlocked_at}}" class="achieve-xp">已解锁 ✨</text>
         <text wx:else class="achieve-status">未解锁 🌙</text>
       </view>
     </view>
   </view>
 
   <!-- 空状态提示 -->
-  <view wx:if="{{filteredAchievements.length === 0}}" class="empty-tip">
+  <view wx:if="{{loadError}}" class="empty-tip" bindtap="loadAchievements">
+    <text class="empty-icon">🌲</text>
+    <text class="empty-text">{{loadError}}</text>
+  </view>
+  <view wx:elif="{{!loading && filteredAchievements.length === 0}}" class="empty-tip">
     <text class="empty-icon">🌲</text>
     <text class="empty-text">暂无匹配的成就，继续探索吧！</text>
   </view>
@@ -116,10 +120,6 @@
         <text class="popup-desc">{{selectedAchievement.description}}</text>
 
         <view class="popup-meta">
-          <view class="meta-item">
-            <text class="meta-key">🎁 经验奖励</text>
-            <text class="meta-val">+{{selectedAchievement.xp_reward}} XP</text>
-          </view>
           <view class="meta-item">
             <text class="meta-key">📅 解锁时间</text>
             <text class="meta-val {{selectedAchievement.unlocked_at ? '' : 'val-locked'}}">{{selectedAchievement.unlocked_at || '未解锁'}}</text>

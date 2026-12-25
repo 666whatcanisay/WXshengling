@@ -1,0 +1,5 @@
+// Keep native build outputs off the source disk. Pass with --init-script.
+gradle.beforeProject { project ->
+    def destination = System.getenv('FOREST_ANDROID_BUILD_ROOT')
+    if (destination) project.layout.buildDirectory.set(new File(destination, project.path == ':' ? 'root' : project.path.substring(1).replace(':', '/')))
+}

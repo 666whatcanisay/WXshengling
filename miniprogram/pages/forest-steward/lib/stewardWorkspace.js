@@ -1,4 +1,4 @@
-const { accountScope } = require('./userSession')
+const { accountScope } = require('../../../utils/userSession')
 const LABELS = { ready: '可以继续', running: '正在处理', failed: '本步未完成', cancelled: '已取消', awaiting_confirmation: '等待你确认',
   publication_pending: '发布结果待确认', published: '已发布' }
 const STEPS = { waiting: '尚未运行', running: '处理中', done: '已完成', skipped: '本次跳过', failed: '未完成', interrupted: '已停止等待' }

@@ -31,7 +31,7 @@
       </view>
 
       <!-- ===== 未读事件提示 ===== -->
-      <view class="unread-events-bar" wx:if="{{unreadEvents.length > 0}}" bindtap="showEventDetail" data-id="{{unreadEvents[0].id}}">
+      <view class="unread-events-bar" wx:if="{{unreadEvents.length > 0}}" bindtap="showEventDetail" data-id="{{unreadEvents[0].id}}" data-pet-id="{{unreadEvents[0]._petId}}">
         <text class="ue-icon">💌</text>
         <text class="ue-text">{{unreadEvents[0].title}}</text>
         <text class="ue-badge">{{unreadEvents.length}}</text>
@@ -82,7 +82,7 @@
             </view>
             <view class="egg-new-btn" bindtap="createNewEgg" wx:if="{{displayPets.length < 3}}">
               <text class="egg-new-icon">🥚</text>
-              <text class="egg-new-text">领新蛋</text>
+              <text class="egg-new-text">{{claimEggBusy ? '领取中' : '领新蛋'}}</text>
             </view>
           </view>
 
@@ -138,7 +138,7 @@
           <!-- 左侧领新蛋按钮（最多3只宠物） -->
           <view class="camp-new-egg-btn" wx:if="{{displayPets.length < 3}}" bindtap="createNewEgg">
             <text class="camp-new-egg-icon">🥚</text>
-            <text class="camp-new-egg-text">领新蛋</text>
+            <text class="camp-new-egg-text">{{claimEggBusy ? '领取中' : '领新蛋'}}</text>
           </view>
 
           <!-- 稀有度光晕背景 -->
@@ -211,12 +211,12 @@
 
           <!-- 宠物展示区（图片优先，emoji兜底）-->
           <view class="pet-display-area pet-display-enhanced" style="{{dp.portrait ? '' : dp.colorLayerStyle}}">
-            <view wx:if="{{dp.portrait}}" class="{{currentSwiperIndex === index ? interactBounceClass : ''}}">
-              <pet-portrait active="{{campVisible && currentSwiperIndex === index}}" species="{{dp.portrait.species}}"
+            <view wx:if="{{dp.portrait}}" class="{{currentSwiperIndex === index && interactionPetId === dp._id ? interactBounceClass : ''}}">
+              <pet-portrait id="pet-portrait-{{index}}" active="{{campVisible && currentSwiperIndex === index}}" species="{{dp.portrait.species}}"
                 form="{{dp.portrait.form}}" theme="{{dp.portrait.theme}}" label="{{dp._speciesName}}"
                 color-style="{{dp.colorLayerStyle}}" fallback-emoji="{{dp.app.fallbackEmoji}}" />
             </view>
-            <view wx:else class="pet-emoji-wrap {{interactBounceClass}} {{dp.app.moodEffect.animClass}}">
+            <view wx:else class="pet-emoji-wrap {{currentSwiperIndex === index && interactionPetId === dp._id ? interactBounceClass : ''}} {{dp.app.moodEffect.animClass}}">
               <!-- 优先显示云存储图片 -->
               <image wx:if="{{dp.app.baseSprite}}" class="pet-image-overlay" src="{{dp.app.baseSprite}}" mode="aspectFit" data-index="{{index}}" binderror="onImageError" />
               <!-- 图片加载失败或无图片时显示emoji -->
@@ -360,7 +360,7 @@
 
             <!-- 觉醒进化按钮 -->
             <view wx:if="{{canAwaken}}" class="action-row-card">
-              <button class="awaken-trigger-btn" bindtap="triggerAwaken">✨ 觉醒进化 ✨</button>
+              <button class="awaken-trigger-btn" bindtap="triggerAwaken" disabled="{{awakenBusy}}">✨ 觉醒进化 ✨</button>
             </view>
           </view>
 
@@ -396,7 +396,7 @@
         <text class="empty-pet-desc">新用户可获得森林蛋、家园蛋、荒野蛋各一枚</text>
         <view class="empty-action-row">
           <button class="btn-leaf" bindtap="goCreateGoal">去创建目标</button>
-          <button class="btn-wood" bindtap="createNewEgg">🥚 领取宠物蛋</button>
+          <button class="btn-wood" bindtap="createNewEgg" disabled="{{claimEggBusy}}">🥚 {{claimEggBusy ? '领取中' : '领取宠物蛋'}}</button>
         </view>
       </view>
 
@@ -493,20 +493,20 @@
 
       <!-- 快捷操作 -->
       <view class="refresh-actions-row">
-        <button class="btn-wood refresh-random-btn" bindtap="randomRefreshEgg">🎲 随机换</button>
+        <button class="btn-wood refresh-random-btn" bindtap="randomRefreshEgg" disabled="{{refreshEggBusy}}">🎲 随机换</button>
       </view>
 
       <view class="refresh-actions">
         <button class="btn-wood refresh-cancel-btn" bindtap="closeRefreshModal">取消</button>
-        <button class="btn-leaf refresh-confirm-btn" bindtap="confirmRefreshEgg">确认更换 🔄</button>
+        <button class="btn-leaf refresh-confirm-btn" bindtap="confirmRefreshEgg" disabled="{{refreshEggBusy}}">确认更换 🔄</button>
       </view>
     </view>
   </view>
 
   <!-- ===== 浮动反馈浮层 ===== -->
-  <view wx:if="{{showFloatingFeedback}}" class="floating-feedback-overlay">
-    <view class="floating-feedback-bubble" style="left:{{fbX}}%; top:{{fbY}}%;">
-      <text class="floating-feedback-text">{{fbText}}</text>
+  <view wx:if="{{showFloatingFeedback && floatingFeedback.petId === activePetId}}" class="floating-feedback-overlay">
+    <view class="floating-feedback-bubble" style="left:{{floatingFeedback.x}}%; top:{{floatingFeedback.y}}%;">
+      <text class="floating-feedback-text">{{floatingFeedback.text}}</text>
     </view>
   </view>
 
@@ -561,12 +561,12 @@
     <view class="rename-modal-wood" catchtap>
       <view class="rename-header-wood">
         <text class="rename-icon-wood">✏️</text>
-        <text class="rename-title-wood">给宠物改名</text>
+        <text class="rename-title-wood">给{{renamePetName || '宠物'}}改名</text>
       </view>
-      <input class="rename-input-wood" placeholder="输入新名字..." value="{{renameInput}}" bindinput="onRenameInput" maxlength="8" />
+      <input class="rename-input-wood" placeholder="输入新名字..." value="{{renameInput}}" bindinput="onRenameInput" maxlength="8" disabled="{{renameBusy}}" />
       <view class="rename-actions-wood">
-        <button class="btn-wood rename-cancel-btn" bindtap="cancelRenameModal">取消</button>
-        <button class="btn-leaf rename-confirm-btn" bindtap="renamePet">确定</button>
+        <button class="btn-wood rename-cancel-btn" bindtap="cancelRenameModal" disabled="{{renameBusy}}">取消</button>
+        <button class="btn-leaf rename-confirm-btn" bindtap="renamePet" disabled="{{renameBusy}}">确定</button>
       </view>
     </view>
   </view>
@@ -627,11 +627,11 @@
   </view>
 
   <!-- ===== V6 性格输入弹窗 ===== -->
-  <view wx:if="{{showPersonalityModal}}" class="rename-overlay personality-overlay" bindtap="cancelPersonalityModal">
+  <view wx:if="{{showPersonalityModal}}" class="rename-overlay personality-overlay" bindtap="closePersonalityForm" data-kind="description">
     <view class="personality-modal" catchtap>
       <view class="personality-header">
         <text class="personality-icon">✨</text>
-        <text class="personality-title">你的宠物破壳了！</text>
+        <text class="personality-title">{{personalityPetName || '你的宠物'}}破壳了！</text>
       </view>
       <text class="personality-subtitle">用一句话描述它的性格吧～</text>
 
@@ -640,39 +640,43 @@
         placeholder="例如：有点傲娇 / 很喜欢学习 / 总是鼓励我 / 冷静又理性..."
         value="{{personalityInput}}"
         bindinput="onPersonalityInput"
+        data-kind="description"
+        disabled="{{personalityBusy}}"
         maxlength="50"
         auto-height
       />
       <text class="personality-count">{{personalityInput.length || 0}}/50</text>
 
       <view class="personality-actions">
-        <button class="btn-wood personality-cancel-btn" bindtap="cancelPersonalityModal">跳过</button>
-        <button class="btn-leaf personality-confirm-btn" bindtap="submitPersonality">确定</button>
+        <button class="btn-wood personality-cancel-btn" bindtap="closePersonalityForm" data-kind="description" disabled="{{personalityBusy}}">跳过</button>
+        <button class="btn-leaf personality-confirm-btn" bindtap="submitPersonality" data-kind="description" disabled="{{personalityBusy}}">确定</button>
       </view>
     </view>
   </view>
 
   <!-- ===== 性格期望弹窗（P4：跨阶段升级时） ===== -->
-  <view wx:if="{{showPersonalityPromptModal}}" class="rename-overlay" bindtap="closePersonalityPromptModal">
+  <view wx:if="{{showPersonalityPromptModal}}" class="rename-overlay" bindtap="closePersonalityForm" data-kind="prompt">
     <view class="rename-modal personality-prompt-modal" catchtap>
       <view class="modal-header">
         <text class="modal-title">✨ {{promptTargetStage}}达成！</text>
       </view>
       <view class="modal-body">
-        <text class="modal-desc">你的宠物成长了！请告诉它你希望它成为什么样的伙伴：</text>
+        <text class="modal-desc">{{personalityPetName || '你的宠物'}}成长了！请告诉它你希望它成为什么样的伙伴：</text>
         <textarea
           class="personality-prompt-input"
           value="{{personalityPromptText}}"
           placeholder="例如：希望你成为勇敢的小伙伴&#10;希望你监督我学习&#10;希望每天鼓励我"
           maxlength="100"
-          bindinput="onPersonalityPromptInput"
+          bindinput="onPersonalityInput"
+          data-kind="prompt"
+          disabled="{{personalityBusy}}"
           auto-height
         />
         <text class="input-hint">{{personalityPromptText.length}}/100</text>
       </view>
       <view class="modal-actions">
-        <button class="btn-cancel" bindtap="closePersonalityPromptModal">跳过</button>
-        <button class="btn-confirm" bindtap="submitPersonalityPrompt">确定 ✨</button>
+        <button class="btn-cancel" bindtap="closePersonalityForm" data-kind="prompt" disabled="{{personalityBusy}}">跳过</button>
+        <button class="btn-confirm" bindtap="submitPersonality" data-kind="prompt" disabled="{{personalityBusy}}">确定 ✨</button>
       </view>
     </view>
   </view>
@@ -894,7 +898,7 @@
       <view class="event-content">
         <text wx:for="{{eventContentLines}}" wx:key="*this" class="event-line">{{item}}</text>
       </view>
-      <button class="btn-confirm" bindtap="closeEventModal">收到了 ❤️</button>
+      <button class="btn-confirm" bindtap="closeEventModal" disabled="{{eventReadBusy}}">收到了 ❤️</button>
     </view>
   </view>
 

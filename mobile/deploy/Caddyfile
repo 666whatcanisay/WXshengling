@@ -1,0 +1,37 @@
+{
+    admin off
+    default_sni 47.112.222.105
+}
+
+https://47.112.222.105 {
+    tls {
+        issuer acme {
+            dir https://acme-v02.api.letsencrypt.org/directory
+            profile shortlived
+        }
+    }
+    request_body {
+        max_size 64KB
+    }
+    header {
+        X-Content-Type-Options nosniff
+        -Server
+    }
+    handle /api {
+        rewrite * /mobile-api
+        reverse_proxy https://cloud1-d5gz9j6zh654f4b36.service.tcloudbase.com {
+            header_up Host cloud1-d5gz9j6zh654f4b36.service.tcloudbase.com
+        }
+    }
+    handle /health {
+        header Content-Type application/json
+        respond `{"service":"forest-mobile-gateway","ok":true}` 200
+    }
+    handle_path /download/* {
+        root * /opt/forest/public
+        file_server
+    }
+    handle {
+        respond "AI Self Discipline Forest" 200
+    }
+}

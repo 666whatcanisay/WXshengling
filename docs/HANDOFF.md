@@ -52,7 +52,7 @@ AI入口保留上方森林管家、下方可单独使用的伙伴；工具箱及
 
 - 环境：`cloud1-d5gz9j6zh654f4b36`。本地cloudConfig指向`app-node24`/`login-node24`。
 - 已正式发布的旧小程序仍走legacy app/login；旧Node16 app仅有此前明确批准的有限热修复。不要据本地Node24路径修改旧函数或直接发布小程序。
-- 最新 `app-node24` 部署基线为 `.migration/pet-chat-d058-7j67Pb/manifest.json`，Nodejs24.11、30 秒、256 MB。已下载核对全部 3794 个文件。**最终文件哈希要合并 baselineFiles 与 patchFiles，patchFiles 覆盖同名文件**；baselineFiles 本身是补丁前版本。
+- 最新 `app-node24` 部署基线为 `.migration/growth-report-hotfix/manifest.json`，基于 D058 实际下载件补齐 `getGrowthReport`。Nodejs24.11、30 秒、256 MB，回下载核对 3794 个文件。最终哈希使用 `baseline` 并用 `patched` 替换 `index.js`。D058 的历史哈希仍见 `.migration/pet-chat-d058-7j67Pb/manifest.json`。
 - D044交接时离线复核上述16个index/lib文件均匹配合并后的记录。D045已同时改动本地小程序和 `cloudfunctions/app`，新增链路需小程序与 `app-node24` 配套后验收。D045未查询或更新云端。
 - `.migration`为本机忽略的迁移/原包/回退/测试证据，不批量读取或公开其中私人信息；远端仓库未必包含它，换电脑前需要单独处理。
 - 平台CLI登录可能过期，接手本身不需要重新授权。以后确需云操作时先确认具体范围；登录、旧测试授权不等于任意云写入/部署授权。

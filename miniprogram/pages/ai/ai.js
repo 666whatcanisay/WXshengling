@@ -357,6 +357,7 @@ Page({
 
     // 规划师（V11.0 统一状态架构）
     planMessages: [], planInput: "", planScrollTop: 0, scrollIntoView: '',
+    planKeyboard: 0, plannerDraftExpanded: false,
     planTestMode: false, showDebugTools: false, showPlanModal: false,
     editableTasks: [],
     planDays: 30, planStartDate: '', planEndDate: '', publicationPending: false, publicationMessage: '',
@@ -403,7 +404,7 @@ Page({
     // 时间胶囊
     capsuleText: "", capsuleSaved: false, capsuleDate: '', capsuleOpenDate: '',
     myCapsules: [], capsuleLoading: false, capsuleLoadError: false, capsuleSaving: false,
-    capsuleHistoryExpanded: false, capsuleUnconfirmed: false,
+    capsuleHistoryExpanded: false, capsuleUnconfirmed: false, capsuleStorageError: '',
     // 随机挑战
     challenge: null, challengeDone: false,
     // 聊天滚动
@@ -477,6 +478,7 @@ Page({
   },
 
   onShow() {
+    this._plannerUiVisible = true
     this.syncToolboxOwner()
     this._refreshPomodoro()
     if (this.data.pomodoroRunning) this._startPomodoroTimer()
@@ -533,27 +535,62 @@ Page({
   ...petChatWorkspace.methods,
 
   // ===== 加载时间胶囊 =====
+  syncCapsuleAccount() {
+    const scope = publicationDraft.accountScope()
+    const user = scope ? getApp().globalData.userInfo : null
+    if (this._capsuleSession?.scope !== scope || this._capsuleSession.user !== user) {
+      if (this._capsuleSession) this.setData({ capsuleText: '', capsuleSaved: false, myCapsules: [],
+        capsuleLoading: false, capsuleLoadError: false, capsuleSaving: false, capsuleHistoryExpanded: false,
+        capsuleUnconfirmed: false, capsuleStorageError: '' })
+      this._capsuleSession = { scope, user, key: 'capsule_pending_v1:' + scope }
+    }
+    return user ? this._capsuleSession : null
+  },
+  ownsCapsuleSession(session) {
+    return !!session && !this._toolboxUnloaded && this._capsuleSession === session &&
+      session.scope === publicationDraft.accountScope() && session.user === getApp().globalData.userInfo
+  },
+  readPendingCapsule(session) {
+    try {
+      const stored = wx.getStorageSync(session.key)
+      const request = stored?.request
+      if (stored && (stored.version !== 1 || typeof request?.text !== 'string' || !request.text.trim() ||
+          !Number.isSafeInteger(request.unlock_at) || request.unlock_at <= 0 ||
+          typeof request.created_date !== 'string' || !/^[\w:.-]{1,128}$/.test(request.request_id || ''))) {
+        throw new Error('待确认胶囊无效')
+      }
+      this.setData({ capsuleUnconfirmed: !!request, capsuleStorageError: '',
+        ...(request ? { capsuleText: request.text, capsuleSaved: false } : {}) })
+      return request || null
+    } catch (_) {
+      this.setData({ capsuleStorageError: '本机待确认记录读取失败，请重试。' })
+      return undefined
+    }
+  },
   async loadCapsules() {
-    const owner = this._toolboxOwner
+    const session = this.syncCapsuleAccount()
+    if (!session) return
+    const pending = this.data.capsuleSaving ? null : this.readPendingCapsule(session)
     const loadId = this._capsuleLoadId = (this._capsuleLoadId || 0) + 1
+    const current = () => loadId === this._capsuleLoadId && this.ownsCapsuleSession(session)
     this.setData({ capsuleLoading: true, capsuleLoadError: false })
     try {
       const res = await cloudApi.myCapsules()
       if (!Array.isArray(res)) throw new Error('无法读取胶囊')
-      if (loadId !== this._capsuleLoadId || owner !== toolbox.owner(getApp)) return
+      if (!current()) return
       const now = Date.now()
-      const pending = this._capsuleUnconfirmed
-      const recovered = pending && res.find(c => c._id && c.unlock_at === pending.unlock_at && c.text === pending.text)
-      if (recovered) this._showCapsuleReceipt(recovered, pending.text)
+      const recovered = pending && !this.data.capsuleSaving && res.find(c => c._id && c.request_id === pending.request_id &&
+        c.text === pending.text && c.unlock_at === pending.unlock_at && c.created_date === pending.created_date)
+      if (recovered && this.clearPendingCapsule(session, pending)) this._showCapsuleReceipt(recovered, pending.text)
       this.setData({ myCapsules: res.map(c => ({
         _id: c._id, text: c.text || '', created_date: c.created_date || '',
         can_open: (c.unlock_at || 0) <= now,
         open_date: Number.isFinite(c.unlock_at) ? schedule.today(c.unlock_at) : '',
       })) })
     } catch (e) {
-      if (loadId === this._capsuleLoadId && owner === toolbox.owner(getApp)) this.setData({ capsuleLoadError: true })
+      if (current()) this.setData({ capsuleLoadError: true })
     } finally {
-      if (loadId === this._capsuleLoadId && owner === toolbox.owner(getApp)) this.setData({ capsuleLoading: false })
+      if (current()) this.setData({ capsuleLoading: false })
     }
   },
 
@@ -724,6 +761,7 @@ Page({
   initPlanChat() {
     if (this._restorePendingPublication()) return
     this._plannerGenerationId = (this._plannerGenerationId || 0) + 1
+    const greetingGeneration = this._plannerGenerationId
     this._generationChecking = false
     this._pendingPlanGeneration = null
     this._draftLoadId = (this._draftLoadId || 0) + 1
@@ -801,17 +839,19 @@ Page({
         lastIntent: '',
         encouragementCount: 0,
       }
+    }, () => {
+      if (this._plannerUiVisible !== false && this.data.mode === 'plan' && this._plannerGenerationId === greetingGeneration) {
+        this._appendReply(this._buildGreeting())
+      }
     })
-    // 用打字机输出问候语
-    this._appendReply(this._buildGreeting())
   },
 
   /** 动态问候语 */
   _buildGreeting() {
     const greetings = [
-      '👋 你好！我是你的 AI 规划师。\n\n你可以随时告诉我你想达成的目标、遇到的困难，或者任何想法。我会根据你的情况帮你制定专属计划。\n\n**你想聊聊什么？**',
-      '👋 嗨！我是你的成长伙伴。\n\n不管是想养成新习惯、突破某个难关、还是只是想聊聊——我都在这里。\n\n今天有什么想完成的吗？',
-      '👋 欢迎回来！\n\n我是你的 AI 规划师。和传统的"问答机器"不同，我会认真听你说的话，理解你的感受，然后给你真正有用的建议。\n\n**从哪里开始？**',
+      '我是你的 AI 规划师。\n一起把想做的事，拆成每天可执行的小步骤。\n\n**这次想达成什么目标？**',
+      '从一件想坚持的小事开始吧。\n告诉我你的目标和每天可用的时间，我们慢慢把计划理清。\n\n**你想从哪里开始？**',
+      '欢迎回来。\n想养成习惯，或调整眼前的计划，都可以和我聊聊。\n\n**最近最想完成哪件事？**',
     ]
     return greetings[Math.floor(Math.random() * greetings.length)]
   },
@@ -819,6 +859,13 @@ Page({
   // ═══════════ 核心消息处理（Agent 分流引擎） ═══════════
 
   onPlanChatInput(e) { this.setData({ planInput: e.detail.value }) },
+  togglePlannerDraftStatus() { this.setData({ plannerDraftExpanded: !this.data.plannerDraftExpanded }) },
+  onPlannerKeyboard(e) {
+    const height = Number(e.detail.height)
+    if (!Number.isFinite(height) || height < 0 || height === this.data.planKeyboard) return
+    this.setData({ planKeyboard: height, ...(height ? { planScrollTop: 99999 } : {}) })
+  },
+  onPlannerKeyboardClose() { if (this.data.planKeyboard) this.setData({ planKeyboard: 0 }) },
 
   sendPlanMessage() {
     if (this._pendingDraftSave || this._draftSaveInFlight) return wx.showToast({ title: '请先确认草案保存结果，再继续聊天', icon: 'none' })
@@ -1126,9 +1173,15 @@ Page({
         created_at: Date.now()
       }
       const msgs = [...this.data.planMessages, msg]
-      this.setData({ planMessages: msgs, planScrollTop: 99999 })
-      // 启动打字机
-      this.typewriterRender(id, content)
+      const generation = this._plannerGenerationId
+      this.setData({ planMessages: msgs, planScrollTop: 99999 }, () => {
+        // Mor batches updates; starting earlier lets stopTypewriter overwrite
+        // the newly appended message with the previous list.
+        if (this._plannerUiVisible !== false && this.data.mode === 'plan' &&
+            this._plannerGenerationId === generation && this.data.planMessages.some(item => item.id === id)) {
+          this.typewriterRender(id, content)
+        }
+      })
     } else {
       // 用户消息：直接显示
       const msgs = [...this.data.planMessages, { role, content }]
@@ -2525,37 +2578,59 @@ Page({
   },
 
   // ===== 时间胶囊 =====
-  onCapsuleInput(e) { this.setData({ capsuleText: e.detail.value }) },
+  onCapsuleInput(e) {
+    if (this.syncCapsuleAccount() && !this.data.capsuleUnconfirmed && !this.data.capsuleSaving) this.setData({ capsuleText: e.detail.value })
+  },
+  clearPendingCapsule(session, request) {
+    try {
+      if (wx.getStorageSync(session.key)?.request?.request_id !== request.request_id) return false
+      wx.removeStorageSync(session.key)
+      this.setData({ capsuleUnconfirmed: false, capsuleStorageError: '' })
+      return true
+    } catch (_) {
+      this.setData({ capsuleStorageError: '封存结果已收到，本机记录暂未清理。' })
+      return false
+    }
+  },
   async saveCapsule() {
+    const session = this.syncCapsuleAccount()
     if (this.data.capsuleSaving) return
-    const text = this.data.capsuleText.trim()
-    if (!text) return wx.showToast({ title: "写下你想对未来的自己说的话", icon: "none" })
-    const owner = this._toolboxOwner
-    const epoch = this._toolboxEpoch
-    if (!owner || getApp().isOfflineMode) return wx.showToast({ title: '请联网登录后封存', icon: 'none' })
-    const now = Date.now()
-    const openTime = now + 30 * 24 * 60 * 60 * 1000
-    const request = { text, unlock_at: openTime, created_date: schedule.today(now).replace(/-/g, '.') }
-    this.setData({ capsuleSaving: true, capsuleUnconfirmed: false })
+    if (!session || getApp().isOfflineMode) return wx.showToast({ title: '请联网登录后封存', icon: 'none' })
+    let request = this.readPendingCapsule(session)
+    if (request === undefined) return
+    if (!request) {
+      const text = this.data.capsuleText.trim()
+      if (!text) return wx.showToast({ title: '写下你想对未来的自己说的话', icon: 'none' })
+      const now = Date.now()
+      request = { text, unlock_at: now + 30 * 24 * 60 * 60 * 1000, created_date: schedule.today(now).replace(/-/g, '.'),
+        request_id: publicationDraft.newId() }
+      try { wx.setStorageSync(session.key, { version: 1, request }) }
+      catch (_) {
+        this.setData({ capsuleStorageError: '本机未能保留原文，请重试。' })
+        return
+      }
+    }
+    this.setData({ capsuleSaving: true, capsuleUnconfirmed: true })
 
     try {
-      const saved = await cloudApi.saveCapsule(request)
-      if (epoch !== this._toolboxEpoch || owner !== toolbox.owner(getApp) || this._toolboxUnloaded) return
-      if (!saved?._id) throw new Error('未收到保存回执')
-      this._showCapsuleReceipt(saved, text)
+      const saved = await cloudApi.saveCapsuleOnce(request)
+      if (!this.ownsCapsuleSession(session)) return
+      if (!saved?.rejected && (!saved?._id || saved.request_id !== request.request_id)) throw new Error('未收到保存回执')
+      if (!this.clearPendingCapsule(session, request)) return
+      if (saved.rejected) return wx.showToast({ title: saved.message || '封存未受理，请核对原文', icon: 'none' })
+      this._showCapsuleReceipt(saved, request.text)
     } catch (e) {
-      if (epoch !== this._toolboxEpoch || owner !== toolbox.owner(getApp) || this._toolboxUnloaded) return
-      this._capsuleUnconfirmed = request
+      if (!this.ownsCapsuleSession(session)) return
       this.setData({ capsuleUnconfirmed: true, capsuleHistoryExpanded: true })
+      if (e === '未知操作: saveCapsuleOnce') wx.showToast({ title: '云端待更新，胶囊原文已保留', icon: 'none' })
     } finally {
-      if (epoch === this._toolboxEpoch && owner === toolbox.owner(getApp) && !this._toolboxUnloaded) {
+      if (this.ownsCapsuleSession(session)) {
         this.setData({ capsuleSaving: false })
         this.loadCapsules()
       }
     }
   },
   _showCapsuleReceipt(saved, text) {
-    this._capsuleUnconfirmed = null
     const sameDraft = this.data.capsuleText.trim() === text
     this.setData({
       capsuleSaved: sameDraft, capsuleUnconfirmed: false,
@@ -2569,6 +2644,7 @@ Page({
   },
   writeAnotherCapsule() { this.setData({ capsuleSaved: false }) },
   openCapsule(e) {
+    if (!this.ownsCapsuleSession(this._capsuleSession)) return
     const id = e.currentTarget.dataset.id
     const capsule = (this.data.myCapsules || []).find(c => c._id === id)
     if (capsule?.can_open) {
@@ -2623,6 +2699,7 @@ Page({
   _resetToolState(tool) {
     if (tool === 'pomodoro') {
       this._refreshPomodoro()
+      if (this.data.pomodoroRunning && !this._pomodoroTimer) this._startPomodoroTimer()
     } else if (tool === 'todoDraw') {
       return this.loadTodayTodos()
     } else if (tool === 'focusOath') {
@@ -2647,23 +2724,23 @@ Page({
   // ═══════════ 番茄钟 ═══════════
 
   syncToolboxOwner() {
-    const owner = toolbox.owner(getApp)
-    if (this._toolboxOwner === owner) return
-    if (this._toolboxOwner !== undefined) this.setData({
+    if (this.ownsToolboxSession()) return
+    const scope = publicationDraft.accountScope()
+    if (this._toolboxScope !== undefined) this.setData({
       showToolSheet: false, drawnTodo: null, todoStatus: 'idle', todoCount: 0,
       focusInput: '', focusObstacle: '', focusOath: '', focusHistory: [], focusHistoryExpanded: false,
       capsuleText: '', capsuleSaved: false, myCapsules: [], capsuleLoading: false,
       capsuleLoadError: false, capsuleSaving: false, capsuleHistoryExpanded: false, capsuleUnconfirmed: false,
     })
-    this._toolboxOwner = owner
+    this._toolboxScope = scope
+    this._toolboxUser = getApp().globalData.userInfo
     this._toolboxEpoch = (this._toolboxEpoch || 0) + 1
     this._todoRequestId = (this._todoRequestId || 0) + 1
     this._capsuleLoadId = (this._capsuleLoadId || 0) + 1
-    this._capsuleUnconfirmed = null
     this._todayTodos = []
     this._stopPomodoroTimer()
     let session
-    try { if (owner) session = wx.getStorageSync('forestPomodoro:' + owner) } catch (e) {}
+    try { if (scope) session = wx.getStorageSync('forestPomodoro:v2:' + scope) } catch (e) {}
     const mode = toolbox.TIMER_SECONDS[session?.mode] ? session.mode : 'focus25'
     this._pomodoroDeadline = Number.isFinite(session?.deadline) ? session.deadline : 0
     this.setData({
@@ -2673,10 +2750,15 @@ Page({
     this._setPomodoroSeconds(Number.isInteger(session?.seconds) ? session.seconds : toolbox.TIMER_SECONDS[mode])
   },
 
+  ownsToolboxSession() {
+    return this._toolboxScope === publicationDraft.accountScope() && this._toolboxUser === getApp().globalData.userInfo
+  },
+
   _savePomodoro() {
+    if (!this._toolboxScope || !this.ownsToolboxSession()) return
     const { pomodoroMode, pomodoroTask, pomodoroStatus, pomodoroSeconds } = this.data
     try {
-      if (this._toolboxOwner) wx.setStorageSync('forestPomodoro:' + this._toolboxOwner, {
+      wx.setStorageSync('forestPomodoro:v2:' + this._toolboxScope, {
         mode: pomodoroMode, task: pomodoroTask, status: pomodoroStatus,
         seconds: pomodoroSeconds, deadline: this._pomodoroDeadline,
       })
@@ -2686,7 +2768,7 @@ Page({
   },
 
   setPomodoroMode(e) {
-    if (this.data.pomodoroRunning) return
+    if (!this.ownsToolboxSession() || this.data.pomodoroRunning) return
     const mode = e.currentTarget.dataset.mode
     if (!Object.prototype.hasOwnProperty.call(toolbox.TIMER_SECONDS, mode) || mode === this.data.pomodoroMode) return
     this.setData({ pomodoroMode: mode })
@@ -2694,7 +2776,7 @@ Page({
   },
 
   startPomodoro() {
-    if (this.data.pomodoroRunning) return
+    if (!this.ownsToolboxSession() || this.data.pomodoroRunning) return
     const seconds = this.data.pomodoroSeconds || toolbox.TIMER_SECONDS[this.data.pomodoroMode]
     this._pomodoroDeadline = Date.now() + seconds * 1000
     this.setData({ pomodoroRunning: true, pomodoroStatus: this.data.pomodoroMode === 'break5' ? '休息中' : '专注中' })
@@ -2704,6 +2786,7 @@ Page({
   },
 
   pausePomodoro() {
+    if (!this.ownsToolboxSession()) return
     this._refreshPomodoro()
     if (!this.data.pomodoroRunning) return
     this._stopPomodoroTimer()
@@ -2713,6 +2796,7 @@ Page({
   },
 
   resetPomodoro() {
+    if (!this.ownsToolboxSession()) return
     this._stopPomodoroTimer()
     this._pomodoroDeadline = 0
     this.setData({ pomodoroRunning: false, pomodoroStatus: '准备开始' })
@@ -2721,14 +2805,17 @@ Page({
   },
 
   clearPomodoroTask() {
-    if (this.data.pomodoroRunning) return
+    if (!this.ownsToolboxSession() || this.data.pomodoroRunning) return
     this.setData({ pomodoroTask: null })
     this._savePomodoro()
   },
 
   _startPomodoroTimer() {
     this._stopPomodoroTimer()
-    this._pomodoroTimer = setInterval(() => this._refreshPomodoro(true), 250)
+    const timer = setInterval(() => {
+      if (this._pomodoroTimer === timer) this._refreshPomodoro(true)
+    }, 250)
+    this._pomodoroTimer = timer
   },
 
   _stopPomodoroTimer() {
@@ -2737,6 +2824,7 @@ Page({
   },
 
   _refreshPomodoro(showToast) {
+    if (!this.ownsToolboxSession()) return this.syncToolboxOwner()
     if (!this._pomodoroDeadline) return
     const seconds = toolbox.remainingSeconds(this._pomodoroDeadline, Date.now())
     if (seconds !== this.data.pomodoroSeconds) this._setPomodoroSeconds(seconds)
@@ -2762,27 +2850,27 @@ Page({
   // ═══════════ 今日待办抽签 ═══════════
 
   async loadTodayTodos() {
-    const owner = this._toolboxOwner
+    this.syncToolboxOwner()
     const date = schedule.today()
     const request = this._todoRequestId = (this._todoRequestId || 0) + 1
     this._todayTodos = []
     this._drawnTodoIds = new Set()
     this.setData({ todoStatus: 'loading', todoCount: 0, drawnTodo: null })
     try {
-      if (!owner || getApp().isOfflineMode) throw new Error('需要在线登录')
+      if (!this._toolboxScope || getApp().isOfflineMode) throw new Error('需要在线登录')
       const [tasks, goals] = await Promise.all([cloudApi.tasks({ date }), cloudApi.goals()])
-      if (request !== this._todoRequestId || owner !== toolbox.owner(getApp)) return
+      if (request !== this._todoRequestId || !this.ownsToolboxSession()) return
       if (date !== schedule.today()) return this.loadTodayTodos()
       if (!Array.isArray(tasks) || !Array.isArray(goals)) throw new Error('无法读取任务')
       this._todayTodos = toolbox.todayTasks(tasks, goals, date)
       this.setData({ todoStatus: 'ready', todoCount: this._todayTodos.length })
     } catch (e) {
-      if (request === this._todoRequestId && owner === toolbox.owner(getApp)) this.setData({ todoStatus: 'error' })
+      if (request === this._todoRequestId && this.ownsToolboxSession()) this.setData({ todoStatus: 'error' })
     }
   },
 
   drawTodo() {
-    if (!this._todayTodos?.length) return
+    if (!this.ownsToolboxSession() || !this._todayTodos?.length) return
     if (this._todayTodos[0].date !== schedule.today()) return this.loadTodayTodos()
     let choices = this._todayTodos.filter(task => !this._drawnTodoIds.has(task.id))
     if (!choices.length) {
@@ -2809,6 +2897,7 @@ Page({
   },
 
   focusFromTool(e) {
+    if (!this.ownsToolboxSession()) return
     const source = e.currentTarget.dataset.source
     let task = source === 'todo' ? this.data.drawnTodo : null
     if (task?.id && task.date !== schedule.today()) return this.loadTodayTodos()
@@ -2824,6 +2913,7 @@ Page({
   },
 
   openToolTask(e) {
+    if (!this.ownsToolboxSession()) return
     const task = e.currentTarget.dataset.source === 'todo' ? this.data.drawnTodo : this.data.pomodoroTask
     if (!task?.goalId) return
     wx.navigateTo({
@@ -2852,19 +2942,28 @@ Page({
   },
 
   copyFocusOath() {
+    if (!this.ownsToolboxSession() || !this.data.focusOath) return
+    const epoch = this._toolboxEpoch
     wx.setClipboardData({
       data: this.data.focusOath,
-      success: () => wx.showToast({ title: '已复制宣言', icon: 'success' })
+      success: () => {
+        if (epoch === this._toolboxEpoch && this.ownsToolboxSession()) wx.showToast({ title: '已复制宣言', icon: 'success' })
+      }
     })
   },
 
   saveFocusOath() {
+    if (!this.ownsToolboxSession()) return
+    if (!this._toolboxScope) return wx.showToast({ title: '登录后可保存宣言', icon: 'none' })
     const content = this.data.focusOath
     const date = getTodayStr()
     if (!content) return
-    const history = [{ content, date }, ...this.data.focusHistory.filter(item => item.content !== content || item.date !== date)].slice(0, 10)
     try {
-      wx.setStorageSync('focusOathHistory', history)
+      const key = 'focusOathHistory:v2:' + this._toolboxScope
+      const stored = wx.getStorageSync(key) || []
+      if (!Array.isArray(stored)) throw new Error('专注宣言记录格式不正确')
+      const history = [{ content, date }, ...stored.filter(item => item.content !== content || item.date !== date)].slice(0, 10)
+      wx.setStorageSync(key, history)
       this.setData({ focusHistory: history })
       wx.showToast({ title: '已保存到本机', icon: 'success' })
     } catch (e) {
@@ -2878,7 +2977,8 @@ Page({
 
   _loadFocusHistory() {
     try {
-      const history = wx.getStorageSync('focusOathHistory') || []
+      const history = this._toolboxScope && this.ownsToolboxSession()
+        ? wx.getStorageSync('focusOathHistory:v2:' + this._toolboxScope) : []
       this.setData({ focusHistory: Array.isArray(history) ? history : [] })
     } catch (e) {
       this.setData({ focusHistory: [] })
@@ -2986,6 +3086,8 @@ Page({
   // ═══════════ 页面生命周期 ═══════════
 
   onHide() {
+    this._plannerUiVisible = false
+    this.onPlannerKeyboardClose()
     this.pausePetChat()
     this.stopTypewriter()
     this.persistPlannerWorkingCopy()
@@ -2995,7 +3097,8 @@ Page({
   },
 
   onUnload() {
-    this.pausePetChat()
+    this._plannerUiVisible = false
+    this.pausePetChat(true)
     this._toolboxUnloaded = true
     this._todoRequestId = (this._todoRequestId || 0) + 1
     this._capsuleLoadId = (this._capsuleLoadId || 0) + 1

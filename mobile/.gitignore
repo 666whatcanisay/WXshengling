@@ -1,0 +1,12 @@
+node_modules/
+dist/
+public/pet-art/
+src/generated/
+build/
+release/
+android/.gradle/
+android/**/build/
+android/local.properties
+*.keystore
+*.jks
+.env.local

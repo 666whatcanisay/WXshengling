@@ -1,6 +1,8 @@
 {
   "navigationBarTitleText": "AI 成长伙伴",
   "usingComponents": {
+    "chat-composer": "/components/chat-composer/index",
+    "chat-message": "/components/chat-message/index",
     "pet-portrait": "/pet-art/portrait/index",
     "portrait-placeholder": "/components/portrait-placeholder/index"
   },

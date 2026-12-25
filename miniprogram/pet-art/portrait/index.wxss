@@ -183,3 +183,5 @@
   }
   .lynx-active.lynx-reacting .lynx-ornament { animation-play-state: running; }
 }
+.portrait-loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12rpx; color: #C3D5B6; font-size: 22rpx; }
+.portrait-loading-emoji { font-size: 80rpx; }

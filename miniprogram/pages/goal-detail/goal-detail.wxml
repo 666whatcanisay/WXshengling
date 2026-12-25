@@ -1,3 +1,41 @@
+<template name="task-time-fields">
+  <text class="section-title-inline time-field-title">开始时间</text>
+  <view class="time-picker-row">
+    <picker mode="time" value="{{startTime || '08:00'}}" bindchange="onStartTime" disabled="{{locked}}">
+      <view class="time-picker-value">{{startTime || '点击选择，例如 08:00'}}</view>
+    </picker>
+    <button wx:if="{{startTime}}" class="time-clear" bindtap="clearStartTime" disabled="{{locked}}">清除</button>
+  </view>
+  <view wx:if="{{allowWeekSelection}}">
+    <text class="section-title-inline time-field-title">重复执行</text>
+    <view class="time-repeat-options">
+      <button class="time-repeat-chip {{executionMode === 'once' ? 'time-chip-selected' : ''}}" data-mode="once" bindtap="onTaskExecutionMode">仅指定当天</button>
+      <button class="time-repeat-chip {{executionMode === 'weekly' ? 'time-chip-selected' : ''}}" data-mode="weekly" bindtap="onTaskExecutionMode">按星期重复</button>
+    </view>
+    <view class="task-week-heading"><text>选择星期</text><view><text class="task-week-preset" data-preset="weekdays" bindtap="presetTaskWeekdays">周一至周五</text><text class="task-week-preset" data-preset="everyday" bindtap="presetTaskWeekdays">每天</text></view></view>
+    <view class="task-week-grid"><button wx:for="{{weekOptions}}" wx:key="day" class="task-weekday-chip {{item.selected ? 'task-weekday-selected' : ''}}" data-day="{{item.day}}" bindtap="toggleTaskWeekday" aria-label="{{item.label}}{{item.selected ? '已选择' : '未选择'}}">{{item.label}}</button></view>
+    <view wx:if="{{executionMode === 'weekly'}}">
+      <view class="task-date-range">
+        <view><text class="task-date-label">开始日期</text><picker mode="date" value="{{executionStart}}" bindchange="onTaskExecutionStart" disabled="{{locked}}"><view class="time-repeat-end">{{executionStart}}</view></picker></view>
+        <view><text class="task-date-label">任务截止日期（含当天）</text><picker mode="date" value="{{executionEnd}}" start="{{executionStart}}" bindchange="onTaskExecutionEnd" disabled="{{locked}}"><view class="time-repeat-end">{{executionEnd || '选择截止日'}}</view></picker></view>
+      </view>
+      <view class="task-range-summary"><text>这段日期内，每周所选星期 {{startTime || '所选时刻'}} 开始。</text><text>可跨周、跨月持续执行，至截止日结束。</text></view>
+    </view>
+    <text class="time-help">{{executionMode === 'weekly' ? '七格日历只展示本周，不限制任务期限。保存后同账号跨设备读取；当前展示排期，尚未自动生成每日打卡任务或开启手机提醒。' : '任务日期 ' + startDate + '。也可以直接点击星期，选择每周执行日。'}}</text>
+  </view>
+  <view wx:elif="{{startTime}}">
+    <text class="section-title-inline time-field-title">日历提醒频率</text>
+    <view class="time-repeat-options">
+      <button class="time-repeat-chip {{repeat === 'none' ? 'time-chip-selected' : ''}}" data-repeat="none" bindtap="onReminderRepeat" disabled="{{locked}}">仅任务当天</button>
+      <button class="time-repeat-chip {{repeat === 'daily' ? 'time-chip-selected' : ''}}" data-repeat="daily" bindtap="onReminderRepeat" disabled="{{locked}}">每天</button>
+    </view>
+    <picker wx:if="{{repeat === 'daily'}}" mode="date" value="{{endDate}}" start="{{startDate}}" end="{{goalEnd}}" bindchange="onReminderEnd" disabled="{{locked}}">
+      <view class="time-repeat-end">重复提醒至　{{endDate || '选择截止日期'}}</view>
+    </picker>
+    <text class="time-help">按北京时间设置。保存后点任务下方“添加日历提醒”，由手机日历到点通知；提醒频率不自动新增每日任务。</text>
+  </view>
+</template>
+
 <!-- 目标详情 - 动森森林风格 -->
 <view class="page">
   <scroll-view scroll-y class="page-scroll" enhanced show-scrollbar="{{false}}" scroll-into-view="{{taskAnchor}}">
@@ -51,7 +89,7 @@
         class="tool-chip {{sortBy === 'date' ? 'tool-active' : ''}}"
         bindtap="setSort"
         data-sort="date"
-      >按日期</text>
+      >按时间</text>
       <text
         class="tool-chip {{sortBy === 'xp' ? 'tool-active' : ''}}"
         bindtap="setSort"
@@ -71,21 +109,29 @@
     >
       <view class="task-main">
         <view
-          class="check-circle {{item.completed ? 'checked' : ''}}"
+          class="check-circle {{item.completed ? 'checked' : ''}} {{item.isLocalPreview ? 'check-circle-preview' : ''}}"
           bindtap="checkinTask"
           data-id="{{item.id}}"
         >
           <text wx:if="{{item.completed}}" class="check-icon">✓</text>
+          <text wx:elif="{{item.isLocalPreview}}">周</text>
         </view>
         <view class="task-info">
           <view class="task-description">
           <text class="task-title {{item.completed ? 'done-text' : ''}}">{{item.title}}</text>
           <text wx:if="{{item.estimated_minutes}}" class="task-duration">{{item.estimated_minutes}}分钟 · 阶段{{item.stage || 1}}</text>
           </view>
-          <text wx:if="{{!goalClosed || item.completed}}" class="task-xp-reward">+{{item.xp_reward}} XP ⭐</text>
+          <text wx:if="{{item.isLocalPreview}}" class="task-local-tag">{{item.isCloudPlan ? '云端排期' : '本机预览'}}</text>
+          <text wx:elif="{{!goalClosed || item.completed}}" class="task-xp-reward">+{{item.xp_reward}} XP ⭐</text>
           <text wx:else class="task-duration">未完成</text>
         </view>
       </view>
+      <view class="task-time-actions">
+        <button wx:if="{{!goalClosed && !item.completed || item.start_time}}" class="task-time-button" catchtap="openTaskTime" data-id="{{item.id}}" disabled="{{goalClosed || item.completed}}">{{item.timeLabel}}</button>
+        <button wx:if="{{item.start_time && !item.isLocalPreview && !goalClosed && !item.completed}}" class="task-calendar-button" catchtap="addTaskCalendar" data-id="{{item.id}}" disabled="{{!!addingCalendarId}}" loading="{{addingCalendarId === item.id}}">添加日历提醒</button>
+        <button wx:if="{{!goalClosed && !item.completed}}" class="task-calendar-button" catchtap="openWeekPlanner" data-id="{{item.id}}">{{item.isLocalPreview ? '编辑排期' : '设置星期排期'}}</button>
+      </view>
+      <text wx:if="{{item.previewScheduleLabel}}" class="task-schedule-preview">{{item.previewScheduleLabel}}</text>
     </view>
   </view>
   <text wx:if="{{accountChanged}}" class="empty-tasks">登录状态已变化，请返回目标页重新打开。</text>
@@ -93,8 +139,10 @@
   <text wx:elif="{{!loading && !filteredTasks.length}}" class="empty-tasks">这一天还没有符合条件的任务</text>
 
   <text wx:if="{{goalClosed}}" class="empty-tasks">目标已结束，任务记录仍可查看</text>
+  <text wx:if="{{localWeekNotice}}" class="task-local-notice">{{localWeekNotice}}</text>
   <text wx:if="{{taskCreationStorageError && !showAdd}}" class="empty-tasks">{{taskCreationStorageError}}</text>
   <button wx:if="{{taskCreationPending || taskCreationStorageError || (goal && !goalClosed && !loadError)}}" class="btn-wood add-task-btn" bindtap="showAddTask">{{taskCreationPending ? '继续确认上次添加' : (taskCreationStorageError ? '重读本机记录' : '➕ 添加新任务')}}</button>
+  <text wx:if="{{scheduleCloudError}}" class="task-local-notice" bindtap="loadScheduleRules">{{scheduleCloudError}}</text>
 
   <!-- 底部操作区 -->
   <view wx:if="{{goal && !goalClosed && !loadError}}" class="bottom-actions">
@@ -141,6 +189,7 @@
         disabled="{{taskCreationPending || submittingTask}}"
         bindinput="onTaskTitle"
       />
+      <block wx:if="{{taskCreationPending || taskExecutionMode !== 'weekly'}}">
       <view class="section-title-inline" style="margin-top:16rpx;">选择经验值</view>
       <view class="xp-options">
         <view
@@ -151,13 +200,30 @@
           data-xp="{{item}}"
         >+{{item}} XP</view>
       </view>
+      </block>
+      <template is="task-time-fields" data="{{startTime: taskStartTime, repeat: taskReminderRepeat, endDate: taskReminderEnd, startDate: taskCreationDate || selectedDate, goalEnd: goal.end_date, locked: taskCreationPending || submittingTask, allowWeekSelection: !taskCreationPending, executionMode: taskExecutionMode, weekOptions: taskExecutionOptions, executionStart: taskExecutionStart, executionEnd: taskExecutionEnd}}" />
       <view class="add-btns">
         <button class="btn-cancel" bindtap="cancelAdd" disabled="{{submittingTask}}">{{taskCreationPending ? '稍后确认' : '取消'}}</button>
-        <button class="btn-leaf" bindtap="submitTask" disabled="{{submittingTask}}" loading="{{submittingTask}}">{{taskCreationPending ? '继续确认' : '确认添加'}}</button>
+        <button class="btn-leaf" bindtap="submitTask" disabled="{{submittingTask}}" loading="{{submittingTask}}">{{taskCreationPending ? '继续确认' : (taskExecutionMode === 'weekly' ? '保存到云端' : '确认添加')}}</button>
+      </view>
+    </view>
+  </view>
+
+  <view wx:if="{{showTime}}" class="modal-overlay" bindtap="cancelTaskTime">
+    <view class="add-popup wood-frame time-popup" catchtap>
+      <text class="add-title">{{timeSavePending ? '确认上次时间设置' : '设置开始时间'}}</text>
+      <text class="time-task-title">{{editingTaskTitle}}</text>
+      <template is="task-time-fields" data="{{startTime: taskStartTime, repeat: taskReminderRepeat, endDate: taskReminderEnd, startDate: selectedDate, goalEnd: goal.end_date, locked: timeSavePending || savingTime}}" />
+      <text class="time-help">修改或清除时间后，已添加的手机日历事件需在日历中调整或删除。</text>
+      <text wx:if="{{timeError}}" class="time-error">{{timeError}}</text>
+      <view class="add-btns">
+        <button class="btn-cancel" bindtap="cancelTaskTime" disabled="{{savingTime}}">{{timeSavePending ? '稍后确认' : '取消'}}</button>
+        <button class="btn-leaf" bindtap="saveTaskTime" disabled="{{savingTime}}" loading="{{savingTime}}">{{timeSavePending ? '继续确认' : '保存时间'}}</button>
       </view>
     </view>
   </view>
 
     </view>
   </scroll-view>
+  <schedule-editor id="week-editor" visible="{{showWeekPlanner}}" draft="{{weekPlannerDraft}}" goals="{{weekPlannerGoals}}" saving="{{scheduleSaving}}" bind:close="closeWeekPlanner" bind:preview="saveWeekPreview" bind:remove="removeWeekPreview" />
 </view>

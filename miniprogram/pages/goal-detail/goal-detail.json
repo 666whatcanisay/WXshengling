@@ -1,1 +1,1 @@
-{"navigationBarTitleText":"目标详情","enablePullDownRefresh":true}
+{"navigationBarTitleText":"目标详情","enablePullDownRefresh":true,"usingComponents":{"schedule-editor":"/components/schedule-editor/index"}}

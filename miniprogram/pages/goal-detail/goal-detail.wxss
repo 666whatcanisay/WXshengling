@@ -437,3 +437,37 @@
   outline: 2rpx solid #d1b873;
   outline-offset: -2rpx;
 }
+.task-time-actions { display: flex; align-items: center; gap: 14rpx; margin: 14rpx 0 0 58rpx; flex-wrap: wrap; }
+.task-time-button, .task-calendar-button { margin: 0; padding: 8rpx 14rpx; font-size: 23rpx; border-radius: 12rpx; line-height: 1.6; }
+.task-time-button { color: #E9D69A; background: #405E4E; }
+.task-calendar-button { color: #CDE3BB; background: #3E644C; }
+.task-time-actions button::after, .time-clear::after, .time-repeat-chip::after { border: none; }
+.time-popup, .add-popup { max-height: 78vh; overflow-y: auto; box-sizing: border-box; }
+.time-task-title { display: block; color: #F5E6C8; font-size: 27rpx; margin-bottom: 18rpx; }
+.time-field-title { display: block; margin-top: 20rpx; }
+.time-picker-row { display: flex; align-items: center; gap: 12rpx; }
+.time-picker-row picker { flex: 1; }
+.time-picker-value, .time-repeat-end { padding: 18rpx; border: 2rpx solid #8A7C42; border-radius: 14rpx; color: #F5E6C8; background: #2F4B3E; font-size: 27rpx; }
+.time-clear { margin: 0; padding: 12rpx; font-size: 24rpx; color: #D6CCAE; }
+.time-repeat-options { display: flex; gap: 14rpx; }
+.time-repeat-chip { flex: 1; margin: 0; padding: 12rpx; border-radius: 14rpx; background: #486650; color: #CCD7BB; font-size: 25rpx; }
+.time-chip-selected { background: #8B721F; color: #FFF0C8; }
+.time-repeat-end { margin-top: 14rpx; font-size: 25rpx; }
+.time-help { display: block; color: #BACAAF; font-size: 23rpx; line-height: 1.6; margin: 18rpx 0; }
+.time-error { display: block; color: #FFC5A7; font-size: 24rpx; margin-bottom: 18rpx; }
+.task-schedule-preview { display: block; margin: 12rpx 0 0 58rpx; color: #DBCA90; font-size: 22rpx; }
+.task-week-heading { display: flex; align-items: center; justify-content: space-between; gap: 10rpx; margin: 20rpx 0 13rpx; color: #DBDFC3; font-size: 24rpx; }
+.task-week-heading > view { display: flex; align-items: center; gap: 18rpx; }
+.task-week-preset { color: #E1C98C; font-size: 21rpx; padding: 8rpx 0; }
+.task-week-grid { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 7rpx; }
+.task-weekday-chip { width: 100% !important; min-width: 0; height: 68rpx; margin: 0; padding: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border: 1rpx solid #6B805E; border-radius: 12rpx; color: #BBCBAD; background: #304D3F; font-size: 22rpx; line-height: 1.3; }
+.task-weekday-chip::after { border: none; }
+.task-weekday-selected { background: #BBD69E; border-color: #D1E6B5; color: #2B4937; font-weight: 700; }
+.task-date-range { display: grid; grid-template-columns: 1fr 1.2fr; gap: 12rpx; margin-top: 22rpx; }
+.task-date-label { display: block; color: #D4DFC1; font-size: 22rpx; }
+.task-date-range .time-repeat-end { margin-top: 10rpx; padding: 17rpx 12rpx; font-size: 25rpx; }
+.task-range-summary { padding: 16rpx; margin-top: 18rpx; background: #294638; border-radius: 12rpx; }
+.task-range-summary text { display: block; color: #D8E2C5; font-size: 23rpx; line-height: 1.7; }
+.task-local-tag { flex-shrink: 0; color: #E4CE94; font-size: 22rpx; }
+.check-circle-preview { border-style: dashed; color: #C6D6AD; font-size: 20rpx; }
+.task-local-notice { display: block; padding: 18rpx; color: #DFD0A0; font-size: 23rpx; line-height: 1.7; }

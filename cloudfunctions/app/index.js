@@ -5,6 +5,8 @@ const _ = db.command;
 const https = require('https');
 const crypto = require('crypto');
 const taskRules = require('./lib/taskRules');
+const taskTimeService = require('./lib/taskTimeService').createService(cloud);
+const taskScheduleService = require('./lib/taskScheduleService').createService(cloud);
 const publishAiPlan = require('./lib/planPublication').createPublisher(cloud, getStewardRuns);
 const plannerDrafts = require('./lib/plannerDrafts').createStore(cloud,
   (tx, owner, input) => getStewardRuns().checkStandaloneSave(tx, owner, input));
@@ -502,7 +504,9 @@ async function listTasks(openid, params) {
   const data = goals ? actionableTasks(tasks, goals) : tasks;
   return { success: true, data: data.map(t => ({ id: t._id, title: t.title, completed: t.completed,
     xp_reward: storedTaskExperience(t), goal_id: t.goal_id, date: t.date, stage: t.stage,
-    estimated_minutes: t.estimated_minutes, completed_at: t.completed_at })) };
+    estimated_minutes: t.estimated_minutes, completed_at: t.completed_at,
+    start_time: t.start_time || '', reminder_repeat: t.reminder_repeat || 'none',
+    reminder_end_date: t.reminder_end_date || '', schedule_version: t.schedule_version || 0 })) };
 }
 
 async function createTask(openid, data, accountId) {
@@ -1108,73 +1112,51 @@ const PET_EVENT_TEMPLATES = {
  * @returns {object|null} 生成的事件对象，或null（已触发过）
  */
 async function checkAndGeneratePetEvent(openid, pet, eventType) {
-  // 检查是否已触发过同类事件
-  var existingEvents = pet.pet_events || [];
-  var alreadyTriggered = existingEvents.some(function(e) { return e.trigger_type === eventType });
-  if (alreadyTriggered) return null; // 已触发过
-
-  var template = PET_EVENT_TEMPLATES[eventType];
-  if (!template) return null;
-
-  var petName = pet.name || '小伙伴';
-  var speciesName = SPECIES_NAMES[pet.species] || '神秘生物';
-  var eventContent = '';
-
-  // 根据事件类型获取额外参数
-  if (eventType === 'streak_7' || eventType === 'streak_30') {
-    var userRes = await safeQuery("users", { _openid: openid });
-    var streakDays = (userRes[0] && userRes[0].streak_days) || 0;
-    eventContent = template.generateContent(petName, speciesName, streakDays);
-  } else if (eventType === 'reach_perfect') {
-    eventContent = template.generateContent(petName, speciesName, pet.attributes || {});
-  } else {
-    eventContent = template.generateContent(petName, speciesName);
-  }
-
-  var newEvent = {
-    id: 'evt_' + eventType + '_' + Date.now(),
-    type: template.type,
-    title: template.title,
-    content: eventContent,
-    trigger_type: eventType,
-    triggered_at: Date.now(),
-    read: false,
-  };
-
-  // 写入数据库
-  // 【V8.3修复2】pet_events可能为null，_.push对null会报错，改为整体替换
-  var existingPetEvents = pet.pet_events;
-  if (!existingPetEvents || !Array.isArray(existingPetEvents)) {
-    existingPetEvents = [];
-  }
-  await safeUpdate("pets", { _id: pet._id }, {
-    pet_events: existingPetEvents.concat(newEvent),
-    updated_at: Date.now(),
+  const template = PET_EVENT_TEMPLATES[eventType];
+  if (!template || !pet?._id) return null;
+  const streak = eventType === 'streak_7' || eventType === 'streak_30';
+  const users = streak ? await safeQuery('users', { _openid: openid }) : [];
+  const database = cloud.database({ throwOnNotFound: false });
+  return database.runTransaction(async tx => {
+    const { data: current } = await tx.collection('pets').doc(pet._id).get();
+    if (current?._openid !== openid || current.deleted_at) return null;
+    const events = Array.isArray(current.pet_events) ? current.pet_events : [];
+    if (events.some(event => event?.trigger_type === eventType)) return null;
+    const now = Date.now();
+    const detail = streak ? users[0]?.streak_days || 0 : current.attributes || {};
+    const event = {
+      id: 'evt_' + eventType + '_' + now,
+      type: template.type,
+      title: template.title,
+      content: template.generateContent(current.name || '小伙伴', SPECIES_NAMES[current.species] || '神秘生物', detail),
+      trigger_type: eventType,
+      triggered_at: now,
+      read: false,
+    };
+    await updateTransactionRow(tx, 'pets', current._id, { pet_events: [...events, event], updated_at: now });
+    return event;
   });
-
-  return newEvent;
 }
 
 /**
  * 标记事件已读
  */
 async function markEventRead(openid, data) {
-  if (!data.pet_id || !data.event_id) return { code: -1, message: "缺少参数" };
-  var pets = await safeQuery("pets", { _id: data.pet_id, _openid: openid });
-  if (!pets || !pets[0]) return { code: -1, message: "宠物不存在" };
-
-  var events = pets[0].pet_events || [];
-  var eventIndex = events.findIndex(function(e) { return e.id === data.event_id });
-  if (eventIndex < 0) return { code: -1, message: "事件不存在" };
-
-  // 标记已读
-  events[eventIndex].read = true;
-  await safeUpdate("pets", { _id: data.pet_id }, {
-    pet_events: events,
-    updated_at: Date.now(),
+  if (typeof data.pet_id !== 'string' || !data.pet_id || typeof data.event_id !== 'string' || !data.event_id) {
+    return { code: -1, message: '缺少参数' };
+  }
+  const database = cloud.database({ throwOnNotFound: false });
+  return database.runTransaction(async tx => {
+    const { data: pet } = await tx.collection('pets').doc(data.pet_id).get();
+    if (pet?._openid !== openid || pet.deleted_at) return { code: -1, message: '宠物不存在' };
+    const events = Array.isArray(pet.pet_events) ? pet.pet_events : [];
+    const index = events.findIndex(event => event?.id === data.event_id);
+    if (index < 0) return { code: -1, message: '事件不存在' };
+    if (events[index].read === true) return { success: true };
+    events[index] = { ...events[index], read: true };
+    await updateTransactionRow(tx, 'pets', pet._id, { pet_events: events, updated_at: Date.now() });
+    return { success: true };
   });
-
-  return { success: true };
 }
 
 // ====== V8.2 来信系统 ======
@@ -2347,70 +2329,40 @@ async function petDetail(openid, petId) {
 }
 
 // ====== 成就 ======
-// ====== 成就 ======
-// 成就检测规则：根据用户当前状态自动检查并记录新完成的成就
-async function checkAndRecordAchievements(openid, user) {
-  const existing = await safeQuery("achievements", { _openid: openid });
-  var recordedNames = {};
-  for (var i = 0; i < existing.length; i++) {
-    recordedNames[existing[i].name] = true;
-  }
-
-  // 并行查询各项数据用于判断成就条件
-  var checkins = await safeQuery("checkins", { _openid: openid });
-  var tasks = await safeQuery("tasks", { _openid: openid, completed: true });
-  var pets = await safeQuery("pets", { _openid: openid });
-
-  var streakDays = (user && user.streak_days) || 0;
-  var hasCheckedIn = checkins.length > 0;
-  var totalCompletedTasks = tasks.length;
-  var petCount = 0;
-  for (var j = 0; j < pets.length; j++) {
-    if (pets[j].is_hatched !== false) petCount++;
-  }
-
-  // 成就检测规则
-  var rules = [
-    { name: "初次打卡",   condition: hasCheckedIn },
-    { name: "连续7天",    condition: streakDays >= 7 },
-    { name: "目标达人",   condition: totalCompletedTasks >= 1 },
-    { name: "宠物伙伴",   condition: petCount >= 1 },
-    { name: "坚持不懈",   condition: streakDays >= 30 },
-  ];
-
-  var now = Date.now();
-  var recorded = [];
-  for (var k = 0; k < rules.length; k++) {
-    var rule = rules[k];
-    if (rule.condition && !recordedNames[rule.name]) {
-      await safeAdd("achievements", {
-        _openid: openid,
-        name: rule.name,
-        unlocked_at: now,
-        created_at: now
-      });
-      recordedNames[rule.name] = true;
-      recorded.push(rule.name);
+async function listAchievements(openid, accountId) {
+  const [existing, checkins, tasks, pets] = await Promise.all([
+    readAll('achievements', { _openid: openid }),
+    db.collection('checkins').where({ _openid: openid }).limit(1).get(),
+    db.collection('tasks').where({ _openid: openid, completed: true }).limit(1).get(),
+    readAll('pets', { _openid: openid }),
+  ]);
+  const recorded = new Set(existing.map(row => row.name));
+  const database = cloud.database({ throwOnNotFound: false });
+  const result = await database.runTransaction(async tx => {
+    const { data: user } = await tx.collection('users').doc(accountId).get();
+    if (user?._openid !== openid || user.status === 'banned' || user.cleanup_pending) {
+      return { code: -1, message: '账号会话已失效，请重新登录' };
     }
-  }
-
-  if (recorded.length > 0) {
-    console.log("[成就] 新解锁: " + recorded.join(", ") + " | openid=" + openid);
-  }
-  return recorded;
-}
-
-async function listAchievements(openid) {
-  // 先获取用户数据用于判断成就条件
-  var userArr = await safeQuery("user", { _openid: openid });
-  var user = userArr[0] || {};
-
-  // 检测并记录新成就
-  await checkAndRecordAchievements(openid, user);
-
-  // 返回所有已解锁成就
-  var data = await safeQuery("achievements", { _openid: openid });
-  return { success: true, data: data || [] };
+    const rules = [
+      ['初次打卡', checkins.data.length > 0],
+      ['连续7天', user.streak_days >= 7],
+      ['目标达人', tasks.data.length > 0],
+      ['宠物伙伴', pets.some(pet => pet.is_hatched !== false)],
+      ['坚持不懈', user.streak_days >= 30],
+    ];
+    const now = Date.now();
+    const pending = [];
+    for (const [name, qualified] of rules) {
+      if (!qualified || recorded.has(name)) continue;
+      const id = stableId('achievement_', [accountId, name]);
+      const { data: entry } = await tx.collection('achievements').doc(id).get();
+      if (!entry) pending.push({ _id: id, _openid: openid, name, unlocked_at: now, created_at: now });
+    }
+    for (const entry of pending) await tx.collection('achievements').add({ data: entry });
+    return { success: true };
+  });
+  if (!result.success) return result;
+  return { success: true, data: await readAll('achievements', { _openid: openid }) };
 }
 
 // ====== 情绪 ======
@@ -2620,6 +2572,36 @@ async function submitFeedback(openid, data) {
     created_at: Date.now(),
   });
   return { success: true };
+}
+
+async function submitFeedbackOnce(openid, accountId, data) {
+  const { request_id, type, title, description, contact } = data;
+  if (typeof request_id !== 'string' || !/^[\w:.-]{1,128}$/.test(request_id) ||
+      !['功能建议', 'Bug反馈', '内容问题', '其他'].includes(type) ||
+      typeof title !== 'string' || !title.trim() || typeof description !== 'string' || !description.trim() ||
+      description.length > 500 || typeof contact !== 'string') {
+    return { rejected: true, message: '请核对反馈内容' };
+  }
+  const fields = { type, title: title.trim(), description: description.trim(), contact: contact.trim() };
+  const id = stableId('feedback_', [openid, accountId, request_id]);
+  const database = cloud.database({ throwOnNotFound: false });
+  return database.runTransaction(async tx => {
+    const { data: account } = await tx.collection('users').doc(accountId).get();
+    if (account?._openid !== openid || account.status === 'banned' || account.cleanup_pending) {
+      return { rejected: true, message: '账号会话已失效，请重新登录' };
+    }
+    const feedbacks = tx.collection('feedbacks');
+    const { data: saved } = await feedbacks.doc(id).get();
+    if (saved) {
+      if (saved._openid !== openid || Object.keys(fields).some(key => saved[key] !== fields[key])) {
+        return { rejected: true, message: '该反馈编号已用于其他内容' };
+      }
+    } else {
+      const inserted = await feedbacks.add({ data: { _id: id, _openid: openid, ...fields, created_at: Date.now() } });
+      if (inserted._id !== id) throw new Error('反馈保存未确认');
+    }
+    return { success: true, id, request_id };
+  });
 }
 
 // ====== 管理员接口 ======
@@ -2863,62 +2845,71 @@ async function adminGetUserDetail(openid, userId) {
 }
 
 // 反馈列表
+const FEEDBACK_TYPES = [
+  ['suggestion', '功能建议'], ['bug', 'Bug反馈'], ['content', '内容问题'], ['other', '其他'],
+];
 async function adminListFeedbacks(openid, params) {
   if (!await checkAdmin(openid)) return { code: -1, message: "无管理员权限" };
-
-  let query = {};
-  if (params && params.type && params.type !== 'all') {
-    query.type = params.type;
+  const { type, limit } = params;
+  const query = {};
+  if (typeof type === 'string' && type && type !== 'all') {
+    const aliases = FEEDBACK_TYPES.find(group => group.includes(type));
+    query.type = aliases ? _.in(aliases) : type;
   }
-
-  const feedbacks = await safeQuery("feedbacks", query);
-  const sorted = (feedbacks || []).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
-  return { code: 0, data: sorted.slice(0, (params && params.limit) || 100) };
+  const size = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 100) : 100;
+  const feedbacks = await db.collection('feedbacks').where(query)
+    .orderBy('created_at', 'desc').orderBy('_id', 'desc').limit(size).get();
+  return { code: 0, data: feedbacks.data };
 }
 
-// 标记反馈已处理
-async function adminResolveFeedback(openid, data) {
-  if (!await checkAdmin(openid)) return { code: -1, message: "无管理员权限" };
-  if (!data.fbId) return { code: -1, message: "缺少反馈ID" };
-
-  await safeUpdate("feedbacks", { _id: data.fbId }, {
-    resolved: true, resolved_by: openid, resolved_at: Date.now(),
-    reply: data.reply || '',
+async function changeAdminFeedback(openid, data, remove = false) {
+  const adminId = await findAdminId(openid);
+  if (!adminId) return { code: -1, message: '无管理员权限' };
+  const { fbId, reply } = data;
+  if (typeof fbId !== 'string' || !fbId) return { code: -1, message: '缺少反馈ID' };
+  if (!remove && reply !== undefined && typeof reply !== 'string') return { code: -1, message: '回复格式无效' };
+  const database = cloud.database({ throwOnNotFound: false });
+  return database.runTransaction(async tx => {
+    await readActiveAdmin(tx, openid, adminId);
+    const doc = tx.collection('feedbacks').doc(fbId);
+    const { data: feedback } = await doc.get();
+    if (!feedback) return remove ? { success: true, fbId, already_deleted: true, message: '该反馈已不存在' } : { code: -1, message: '反馈不存在' };
+    if (!remove && feedback.resolved === true && (reply === undefined || reply === feedback.reply)) {
+      return { success: true, fbId, already_resolved: true, message: '已标记为已处理' };
+    }
+    await pinAdminAccess(tx, adminId);
+    if (remove) {
+      if ((await doc.remove()).stats?.removed !== 1) throw new Error('反馈未删除');
+    } else {
+      await updateTransactionRow(tx, 'feedbacks', fbId, { resolved: true, resolved_by: openid, resolved_at: Date.now(),
+        ...(reply !== undefined && { reply }) });
+    }
+    return { success: true, fbId, message: remove ? '已删除' : '已标记为已处理' };
   });
-  return { success: true, message: '已标记为已处理' };
-}
-
-// 删除反馈
-async function adminDeleteFeedback(openid, fbId) {
-  if (!await checkAdmin(openid)) return { code: -1, message: "无管理员权限" };
-  if (!fbId) return { code: -1, message: "缺少反馈ID" };
-
-  await db.collection("feedbacks").doc(fbId).remove();
-  return { success: true, message: '已删除' };
 }
 
 // 宠物列表（全平台）
 async function adminListPets(openid, params) {
   if (!await checkAdmin(openid)) return { code: -1, message: "无管理员权限" };
 
-  const page = (params && params.page) || 1;
-  const pageSize = Math.min((params && params.pageSize) || 20, 50);
+  const requestedPage = Number(params.page), requestedSize = Number(params.pageSize);
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const pageSize = Number.isSafeInteger(requestedSize) && requestedSize > 0 ? Math.min(requestedSize, 50) : 20;
   const skip = (page - 1) * pageSize;
+  if (!Number.isSafeInteger(skip)) return { code: -1, message: '宠物页码无效' };
 
   const countRes = await db.collection("pets").count();
   const listRes = await db.collection("pets")
-    .orderBy("created_at", "desc")
+    .orderBy("created_at", "desc").orderBy('_id', 'desc')
     .skip(skip)
     .limit(pageSize)
     .get();
 
   // 关联用户信息
   const openids = [...new Set((listRes.data || []).map(p => p._openid).filter(Boolean))];
-  let userMap = {};
-  if (openids.length > 0) {
-    const users = await safeQuery("users", {});
-    (users || []).forEach(u => { userMap[u._openid || ''] = u; });
-  }
+  const owners = openids.length ? await readAll('users', { _openid: _.in(openids) }) : [];
+  const userMap = new Map();
+  for (const owner of owners) userMap.set(owner._openid, userMap.has(owner._openid) ? null : owner);
 
   return {
     code: 0,
@@ -2926,7 +2917,7 @@ async function adminListPets(openid, params) {
       total: countRes.total,
       page,
       list: (listRes.data || []).map(p => {
-        const owner = userMap[p._openid];
+        const owner = userMap.get(p._openid);
         const hatched = p.is_hatched === true;
         return {
           id: p._id, name: p.name, stage: hatched ? getHatchedGrowthStage(p).key : 'EGG', level: p.level,
@@ -2942,7 +2933,8 @@ async function adminListPets(openid, params) {
 
 // 编辑宠物
 async function adminEditPet(openid, data) {
-  if (!await checkAdmin(openid)) return { code: -1, message: "无管理员权限" };
+  const adminId = await findAdminId(openid);
+  if (!adminId) return { code: -1, message: '无管理员权限' };
   if (typeof data.petId !== 'string' || !data.petId) return { code: -1, message: "缺少宠物ID" };
   const targetStage = GROWTH_STAGE_THRESHOLDS.find(entry => entry.key === data.stage);
   const mood = data.mood === 'calm' ? 'normal' : data.mood;
@@ -2955,6 +2947,7 @@ async function adminEditPet(openid, data) {
   }
   const database = cloud.database({ throwOnNotFound: false });
   return database.runTransaction(async tx => {
+    await readActiveAdmin(tx, openid, adminId);
     const { data: pet } = await tx.collection('pets').doc(data.petId).get();
     if (!pet || pet.deleted_at) return { code: -1, message: '宠物不存在或已放行' };
     const hatched = pet.is_hatched === true;
@@ -2974,8 +2967,11 @@ async function adminEditPet(openid, data) {
       fields.stage = targetStage.key;
       if (hatched && getHatchedGrowthStage(pet).key !== targetStage.key) fields.growth_value = targetStage.minGrowth;
     }
-    if (Object.keys(fields).length) await updateTransactionRow(tx, 'pets', data.petId, { ...fields, updated_at: Date.now() });
-    return { success: true, message: '宠物信息已更新' };
+    if (Object.keys(fields).length) {
+      await pinAdminAccess(tx, adminId);
+      await updateTransactionRow(tx, 'pets', data.petId, { ...fields, updated_at: Date.now() });
+    }
+    return { success: true, petId: data.petId, message: '宠物信息已更新' };
   });
 }
 
@@ -3249,6 +3245,35 @@ async function saveCapsule(openid, data) {
     console.error('[saveCapsule] 保存失败:', e.message)
     return { code: -1, message: '保存失败: ' + e.message }
   }
+}
+
+async function saveCapsuleOnce(openid, accountId, data) {
+  const { request_id, text, unlock_at, created_date } = data;
+  if (typeof request_id !== 'string' || !/^[\w:.-]{1,128}$/.test(request_id) ||
+      typeof text !== 'string' || !text.trim() || text.length > 200 ||
+      !Number.isSafeInteger(unlock_at) || unlock_at <= 0 || unlock_at > 8.64e15 - 28800000 ||
+      typeof created_date !== 'string' || !taskRules.validDate(created_date.replace(/\./g, '-'))) {
+    return { rejected: true, message: '请核对胶囊内容和日期' };
+  }
+  const id = stableId('capsule_', [openid, accountId, request_id]);
+  const database = cloud.database({ throwOnNotFound: false });
+  return database.runTransaction(async tx => {
+    const { data: account } = await tx.collection('users').doc(accountId).get();
+    if (account?._openid !== openid || account.status === 'banned') {
+      return { rejected: true, message: '账号会话已失效，请重新登录' };
+    }
+    const capsules = tx.collection('capsules');
+    const { data: saved } = await capsules.doc(id).get();
+    if (saved) {
+      if (saved._openid !== openid || saved.text !== text || saved.unlock_at !== unlock_at || saved.created_date !== created_date) {
+        return { rejected: true, message: '此封存请求已使用，请核对胶囊记录' };
+      }
+    } else {
+      const inserted = await capsules.add({ data: { _id: id, _openid: openid, request_id, text, unlock_at, created_date, createdAt: Date.now() } });
+      if (inserted._id !== id) throw new Error('胶囊保存未确认');
+    }
+    return { _id: id, request_id, unlock_at, created_date };
+  });
 }
 
 // ====== V9.0 AI 大模型代理 ======
@@ -3810,6 +3835,10 @@ exports.main = async (event, context) => {
       case "listTasks":         return await listTasks(openid, data || {});
       case "createTask":        return await createTask(openid, data || {});
       case "createTaskOnce":    return await createTaskOnce(openid, accounts[0]._id, data || {});
+      case "setTaskTime":       return await taskTimeService.setTaskTime(openid, accounts[0]._id, data || {});
+      case "listTaskSchedules": return await taskScheduleService.list(openid, accounts[0]._id);
+      case "saveTaskSchedule":  return await taskScheduleService.save(openid, accounts[0]._id, data || {});
+      case "deleteTaskSchedule": return await taskScheduleService.remove(openid, accounts[0]._id, data || {});
       case "taskCheckin":       return await taskCheckin(openid, data || {});
       case "repairGoalDays":     return await repairGoalDays(openid, data || {});
       case "listPets":          return await listPets(openid);
@@ -3845,13 +3874,14 @@ exports.main = async (event, context) => {
       case "checkLetters":       return await checkLetters(openid, data || {});
       case "markLetterRead":     return await markLetterRead(openid, data || {});
       case "getLetterCollection": return await getLetterCollection(openid);
-      case "listAchievements":  return await listAchievements(openid);
+      case "listAchievements":  return await listAchievements(openid, accounts[0]._id);
       case "recordEmotion":     return await recordEmotion(openid, data || {});
       case "listGrowthLogs":    return await listGrowthLogs(openid, data || {});
       case "getGrowthReport":   return await getGrowthReport(openid);
       case "saveApiKey":        return await saveApiKey(openid, data || {});
       case "listApiKeys":       return await listApiKeys(openid);
       case "submitFeedback":    return await submitFeedback(openid, data || {});
+      case "submitFeedbackOnce": return await submitFeedbackOnce(openid, accounts[0]._id, data || {});
       // ===== 管理员接口 =====
       case "adminDashboard":       return await adminDashboard(openid);
       case "adminListUsers":       return await adminListUsers(openid, data || {});
@@ -3860,8 +3890,8 @@ exports.main = async (event, context) => {
       case "adminResetPassword":   return await adminResetPassword(openid, data || {});
       case "adminGetUserDetail":   return await adminGetUserDetail(openid, (data && data.userId) || '');
       case "adminListFeedbacks":   return await adminListFeedbacks(openid, data || {});
-      case "adminResolveFeedback": return await adminResolveFeedback(openid, data || {});
-      case "adminDeleteFeedback":  return await adminDeleteFeedback(openid, (data && data.fbId) || '');
+      case "adminResolveFeedback": return await changeAdminFeedback(openid, data || {});
+      case "adminDeleteFeedback":  return await changeAdminFeedback(openid, data || {}, true);
       case "adminListPets":        return await adminListPets(openid, data || {});
       case "adminEditPet":         return await adminEditPet(openid, data || {});
       case "adminBroadcast":       return await adminBroadcast(openid, data || {});
@@ -3871,6 +3901,7 @@ exports.main = async (event, context) => {
       // ===== V8.6 AI 时间胶囊 =====
       case "myCapsules":        return await myCapsules(openid);
       case "saveCapsule":       return await saveCapsule(openid, data || {});
+      case "saveCapsuleOnce":   return await saveCapsuleOnce(openid, accounts[0]._id, data || {});
       // ===== V9.0 AI 大模型代理 =====
       case "aiTestConnection":  return await aiTestConnection(openid, data || {});
       case "aiChat":            return await aiChat(openid, data || {});

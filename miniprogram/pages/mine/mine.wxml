@@ -104,11 +104,12 @@
       <text class="menu-arrow">›</text>
     </view>
 
-    <button class="card menu-card-item menu-contact" open-type="contact" session-from="home_float" hover-class="none">
+    <view class="card menu-card-item menu-contact">
       <text class="menu-icon">💬</text>
       <text class="menu-label">联系客服</text>
       <text class="menu-arrow">›</text>
-    </button>
+      <button class="menu-contact-trigger" open-type="contact" session-from="home_float" hover-class="none" aria-label="联系客服"></button>
+    </view>
 
     <!-- 退出登录（警告色） -->
     <view class="card menu-card-item item-logout" bindtap="logout">

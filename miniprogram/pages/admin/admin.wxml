@@ -225,7 +225,9 @@
             </view>
           </view>
 
-          <view wx:if="{{petList.length > 0}}" class="pet-list">
+          <view wx:if="{{petListLoading}}" class="empty-state"><text class="empty-text">正在读取宠物…</text></view>
+          <view wx:elif="{{petListError}}" class="empty-state" bindtap="retryPetList"><text class="empty-text">{{petListError}} · 点击重试</text></view>
+          <view wx:elif="{{petList.length > 0}}" class="pet-list">
             <view wx:for="{{petList}}" wx:key="id" class="pet-card">
               <view class="pet-emoji-wrap">
                 <text class="pet-emoji">{{item.stageEmoji}}</text>
@@ -267,7 +269,14 @@
             </view>
           </view>
 
-          <view wx:if="{{feedbackList.length > 0}}" class="feedback-list">
+          <view wx:if="{{feedbackLoading}}" class="empty-state">
+            <text class="empty-text">正在读取反馈…</text>
+          </view>
+          <view wx:elif="{{feedbackError}}" class="empty-state" bindtap="loadFeedbacks">
+            <text class="empty-icon">💬</text>
+            <text class="empty-text">{{feedbackError}} · 点击重试</text>
+          </view>
+          <view wx:elif="{{feedbackList.length > 0}}" class="feedback-list">
             <view wx:for="{{feedbackList}}" wx:key="_id" class="feedback-card {{item.resolved ? 'fb-resolved' : ''}}">
               <view class="fb-header">
                 <view class="fb-type-badge fb-{{item.type || 'other'}}">
@@ -288,7 +297,10 @@
                 <text class="reply-text">{{item.reply}}</text>
               </view>
               <!-- 操作按钮 -->
-              <view wx:if="{{!item.resolved}}" class="fb-actions">
+              <view wx:if="{{feedbackBusyId === item._id}}" class="fb-actions">
+                <text>处理中…</text>
+              </view>
+              <view wx:elif="{{!item.resolved}}" class="fb-actions">
                 <view class="fb-action-btn fb-resolve" data-id="{{item._id}}" catchtap="resolveFeedback">
                   <text>标记已处理</text>
                 </view>
@@ -422,21 +434,21 @@
       <view class="modal-body">
         <view class="edit-field">
           <text class="edit-label">阶段</text>
-          <picker mode="selector" range="{{stageOptions}}" value="{{editPetStageIdx}}" disabled="{{stageOptions.length < 2}}" bindchange="onPetStageChange">
+          <picker mode="selector" range="{{stageOptions}}" value="{{editPetStageIdx}}" disabled="{{savingPet || stageOptions.length < 2}}" bindchange="onPetStageChange">
             <view class="edit-picker">{{stageOptions[editPetStageIdx]}}{{stageOptions.length > 1 ? ' ▾' : ''}}</view>
           </picker>
         </view>
         <view class="edit-field">
           <text class="edit-label">等级 (1~99)</text>
-          <input class="edit-input-num" type="number" value="{{editPetLevel}}" bindinput="onPetLevelInput" min="1" max="99" />
+          <input class="edit-input-num" type="number" value="{{editPetLevel}}" bindinput="onPetLevelInput" min="1" max="99" disabled="{{savingPet}}" />
         </view>
         <view class="edit-field">
           <text class="edit-label">经验值</text>
-          <input class="edit-input-num" type="number" value="{{editPetExp}}" bindinput="onPetExpInput" min="0" />
+          <input class="edit-input-num" type="number" value="{{editPetExp}}" bindinput="onPetExpInput" min="0" disabled="{{savingPet}}" />
         </view>
         <view class="edit-field">
           <text class="edit-label">心情</text>
-          <picker mode="selector" range="{{moodOptions}}" value="{{editPetMoodIdx}}" bindchange="onPetMoodChange">
+          <picker mode="selector" range="{{moodOptions}}" value="{{editPetMoodIdx}}" bindchange="onPetMoodChange" disabled="{{savingPet}}">
             <view class="edit-picker">{{moodOptions[editPetMoodIdx]}} ▾</view>
           </picker>
         </view>

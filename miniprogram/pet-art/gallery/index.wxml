@@ -4,7 +4,7 @@
     <picker range="{{animals}}" range-key="name" value="{{speciesIndex}}" bindchange="selectSpecies">
       <view class="gallery-species">{{animals[speciesIndex].name}} ▾</view>
     </picker>
-    <pet-portrait active="{{visible}}" species="{{animals[speciesIndex].id}}" form="{{stages[stageIndex].id}}"
+    <pet-portrait id="gallery-portrait" active="{{visible}}" species="{{animals[speciesIndex].id}}" form="{{stages[stageIndex].id}}"
       theme="{{themes[themeIndex].id}}" label="{{animals[speciesIndex].name}}" fallback-emoji="{{animals[speciesIndex].icon}}" />
     <view class="gallery-stages">
       <button wx:for="{{stages}}" wx:key="id" class="{{stageIndex === index ? 'selected' : ''}}"

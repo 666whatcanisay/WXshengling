@@ -1,18 +1,27 @@
 const cloudApi = require("../../utils/cloudApi");
+const { accountScope } = require('../../utils/userSession')
+const { today, addDays } = require('../../utils/planSchedule')
 
 // 默认成就定义
 const DEFAULT_ACHIEVEMENTS = [
-  { id: 1, name: "初次打卡", description: "完成第一次任务打卡", icon: "📝", category: "成长", rarity: "common", rarity_label: "普通", xp_reward: 50, hidden: false },
-  { id: 2, name: "连续7天", description: "连续打卡7天", icon: "🔥", category: "坚持", rarity: "rare", rarity_label: "稀有", xp_reward: 100, hidden: false },
-  { id: 3, name: "目标达人", description: "完成第一个目标", icon: "🎯", category: "成长", rarity: "epic", rarity_label: "史诗", xp_reward: 200, hidden: false },
-  { id: 4, name: "AI先驱", description: "与AI助手完成100次对话", icon: "🤖", category: "AI", rarity: "legendary", rarity_label: "传说", xp_reward: 500, hidden: true },
-  { id: 5, name: "宠物伙伴", description: "拥有第一只宠物", icon: "🐱", category: "宠物", rarity: "common", rarity_label: "普通", xp_reward: 50, hidden: false },
-  { id: 6, name: "坚持不懈", description: "连续打卡30天", icon: "💪", category: "坚持", rarity: "epic", rarity_label: "史诗", xp_reward: 300, hidden: false },
+  { id: 1, name: "初次打卡", description: "完成第一次每日签到", icon: "📝", category: "成长", rarity: "common", rarity_label: "普通", hidden: false },
+  { id: 2, name: "连续7天", description: "连续签到7天", icon: "🔥", category: "坚持", rarity: "rare", rarity_label: "稀有", hidden: false },
+  { id: 3, name: "目标达人", description: "完成第一项任务", icon: "🎯", category: "成长", rarity: "epic", rarity_label: "史诗", hidden: false },
+  { id: 4, name: "AI先驱", description: "与AI助手完成100次对话", icon: "🤖", category: "AI", rarity: "legendary", rarity_label: "传说", hidden: true },
+  { id: 5, name: "宠物伙伴", description: "孵化第一只宠物", icon: "🐱", category: "宠物", rarity: "common", rarity_label: "普通", hidden: false },
+  { id: 6, name: "坚持不懈", description: "连续签到30天", icon: "💪", category: "坚持", rarity: "epic", rarity_label: "史诗", hidden: false },
 ];
+const EMPTY_STATS = { hiddenCount: 0, totalCount: 0, unlockedCount: 0, recentCount: 0 }
+
+function unlockTime(value) {
+  const date = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
+  return new Date(date ?? NaN).getTime()
+}
 
 Page({
   data: {
-    loading: false,
+    loading: true,
+    loadError: '',
     selectedAchievement: null,
     currentCategory: "全部",
     currentRarity: "all",
@@ -26,7 +35,7 @@ Page({
     ],
     achievements: [],
     filteredAchievements: [],
-    stats: { hiddenCount: 1, totalCount: 6, totalXp: 1200, recentCount: 0 },
+    stats: EMPTY_STATS,
   },
 
   computedFilteredAchievements() {
@@ -44,47 +53,46 @@ Page({
   },
 
   onShow() {
-    this.loadAchievements()
+    return this.loadAchievements()
   },
 
   async loadAchievements() {
-    this.setData({ loading: true })
+    const global = getApp().globalData
+    const scope = accountScope(global), session = global.userInfo
+    const request = this._achievementRead = {}
+    const current = () => this._achievementRead === request && global.userInfo === session && accountScope(global) === scope
+    this.setData({ loading: !!scope, loadError: scope ? '' : '请先登录', achievements: [], filteredAchievements: [],
+      stats: EMPTY_STATS, selectedAchievement: null })
+    if (!scope) return
     try {
-      const achievementsArr = await cloudApi.myAchievements()
-      // callCloud 已提取 result.data，故 achievementsArr 直接是数组
-      const list = Array.isArray(achievementsArr) ? achievementsArr : (achievementsArr && achievementsArr.data || [])
-      const unlocked = list.reduce((map, a) => {
-        map[a.name] = a.unlocked_at || a.created_at
-        return map
-      }, {})
-
-      // 将云端解锁状态合并到默认成就中
-      const merged = DEFAULT_ACHIEVEMENTS.map(a => ({
-        ...a,
-        unlocked_at: unlocked[a.name] ? new Date(unlocked[a.name]).toISOString().slice(0, 10) : "",
-        is_new: !!unlocked[a.name],
-      }))
-
-      const totalXp = merged.filter(a => a.is_new).reduce((s, a) => s + a.xp_reward, 0)
-      const unlockedCount = merged.filter(a => a.is_new).length
-
+      const response = await cloudApi.myAchievements()
+      if (!current()) return
+      const list = Array.isArray(response) ? response : response?.data
+      if (!Array.isArray(list)) throw new Error('成就列表无效')
+      const unlocked = new Map()
+      for (const row of list) {
+        if (typeof row?.name !== 'string') continue
+        const time = unlockTime(row.unlocked_at || row.created_at)
+        if (Number.isFinite(time) && (!unlocked.has(row.name) || time < unlocked.get(row.name))) unlocked.set(row.name, time)
+      }
+      const date = today(Date.now())
+      const dayOfWeek = new Date(date + 'T00:00:00Z').getUTCDay()
+      const weekStart = addDays(date, -((dayOfWeek + 6) % 7))
+      const merged = DEFAULT_ACHIEVEMENTS.map(item => {
+        const unlockedAt = unlocked.has(item.name) ? today(unlocked.get(item.name)) : ''
+        return { ...item, unlocked_at: unlockedAt, is_new: !!unlockedAt && unlockedAt >= weekStart && unlockedAt <= date }
+      })
       this.setData({
         achievements: merged,
-        stats: { hiddenCount: merged.filter(a => a.hidden && !a.is_new).length, totalCount: merged.length, totalXp, recentCount: unlockedCount },
+        stats: { hiddenCount: merged.filter(item => item.hidden && !item.unlocked_at).length, totalCount: merged.length,
+          unlockedCount: merged.filter(item => item.unlocked_at).length, recentCount: merged.filter(item => item.is_new).length },
       })
       this.updateFiltered()
-    } catch (err) {
-      console.warn("[成就] 加载失败，使用默认数据:", err)
-      // 降级为纯前端模式
-      const demo = DEFAULT_ACHIEVEMENTS.map(a => ({
-        ...a,
-        unlocked_at: a.id <= 3 ? "2026-06-0" + a.id : "",
-        is_new: a.id <= 3,
-      }))
-      this.setData({ achievements: demo })
-      this.updateFiltered()
+    } catch (_) {
+      if (current()) this.setData({ loadError: '成就读取失败，点击重试' })
+    } finally {
+      if (current()) this.setData({ loading: false })
     }
-    this.setData({ loading: false })
   },
 
   switchCategory(e) {

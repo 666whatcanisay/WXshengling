@@ -1,0 +1,171 @@
+/* Android-only app presentation. The original WeChat styles stay untouched. */
+html, body {
+  margin: 0;
+  background: #2D4A3E;
+  color: #F5E6C8;
+  font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --bg-deep: #2D4A3E;
+  --bg-main: #355447;
+  --bg-card: #3D6254;
+  --bg-card-light: #4A7361;
+  --cream: #F5E6C8;
+  --cream-soft: #E8D9BB;
+  --wood-dark: #8B6914;
+  --wood: #B8860B;
+  --wood-light: #DAA520;
+  --leaf-green: #7CB342;
+  --leaf-light: #AED581;
+  --text-primary: #F5E6C8;
+  --text-secondary: #C4B89A;
+  --text-muted: #AABA9B;
+  --forest-app-header: 48px;
+  --forest-app-tabbar: 70px;
+}
+body { overflow-x: hidden; }
+tiga-tabbar { display: none !important; }
+tiga-scroll-view { scrollbar-width: none; }
+tiga-scroll-view::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* Mor's default host button has white fill, 94rpx fixed height and line-height.
+   The source `button` reset doesn't reliably reach the Web Component host.
+   Reset the actual element once, then let each original class supply its skin. */
+tiga-button {
+  box-sizing: border-box;
+  height: auto;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.45;
+  white-space: normal;
+  word-break: normal;
+  text-align: center;
+}
+tiga-text { color: inherit; }
+body .page .plan-chat-mode, body .page .pc-chat, body .page .pc-overlay {
+  top: var(--forest-app-header);
+  bottom: calc(var(--forest-app-tabbar) + 10px);
+}
+.forest-keyboard-open body .tab-bar { display: none !important; }
+.forest-keyboard-open body .plan-chat-mode, .forest-keyboard-open body .pc-chat,
+.forest-keyboard-open body .pc-overlay { bottom: 0 !important; }
+.forest-keyboard-open body .plan-chat-mode .planner-draft-status,
+.forest-keyboard-open body .plan-chat-mode .plan-info-card,
+.forest-keyboard-open body .plan-chat-mode .mode-desc,
+.forest-keyboard-open body .plan-chat-mode .plan-generate-area { display: none; }
+tiga-button[disabled="true"] { opacity: .55; }
+
+/* The native WebView is already inset. These sizes are only app chrome. */
+body .page {
+  min-height: calc(100dvh - var(--forest-app-header)) !important;
+  color: #F5E6C8;
+}
+body .page .page-scroll, body .page .pets-scroll {
+  height: calc(100dvh - var(--forest-app-header)) !important;
+  box-sizing: border-box;
+}
+body .page .page-inner, body .page .pets-inner {
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 12px 16px calc(var(--forest-app-tabbar) + 28px) !important;
+  box-sizing: border-box;
+}
+body .page .wood-title, body .page .wood-title-sm {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 46px;
+  margin: 0 0 18px;
+  padding: 10px 18px;
+  border-radius: 18px;
+  gap: 12px;
+  box-shadow: 0 4px 12px rgba(12, 31, 22, .14);
+}
+body .page .wood-title-text { font-size: 19px; line-height: 1.4; letter-spacing: 2px; }
+body .page .wood-title::before, body .page .wood-title::after { display: none; }
+body .page .leaf-icon-left, body .page .leaf-icon-right { font-size: 16px; }
+
+/* Home: short, readable action rows, instead of white system buttons. */
+body .page .greeting-card { text-align: left; border-style: solid; border-color: rgba(196, 211, 173, .18); padding: 20px 18px 8px; }
+body .page .greeting-row { justify-content: flex-start; margin-bottom: 10px; }
+body .page .greeting-time, body .page .greeting-name { font-size: 21px; line-height: 1.5; }
+body .page .greeting-streak { padding-top: 12px; }
+body .page .home-quick-row { min-height: 58px; gap: 10px; font-size: 15px; line-height: 1.5; }
+body .page .home-quick-meta { font-size: 12px; }
+body .page tiga-button.home-quick-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 13px;
+  background: #BFD47B;
+  color: #284536;
+  font-size: 13px;
+  font-weight: 700;
+}
+body .page tiga-button.home-disclosure { height: auto; padding: 12px 0; background: transparent; border-radius: 0; }
+body .page .home-disclosure .home-quick-action { font-size: 13px; color: #D9D5AF; }
+body .page .pet-swiper { height: 280px; }
+body .page .card { box-sizing: border-box; }
+
+/* Week planner keeps seven equally sized dates, with a compact agenda below. */
+body .page .week-calendar { padding: 18px 9px 14px; border-radius: 20px; }
+body .page .week-title { font-size: 20px; line-height: 1.4; }
+body .page .calendar-range { font-size: 12px; line-height: 1.5; margin-top: 5px; }
+body .page .week-grid { margin-top: 16px; gap: 3px; }
+body .page .calendar-day { padding: 9px 2px 8px; border-radius: 11px; }
+body .page .calendar-weekday { font-size: 10px; }
+body .page .calendar-date { font-size: 13px; margin: 8px 0 10px; }
+body .page .day-block { height: 52px; }
+body .page .calendar-count { font-size: 10px; margin-top: 9px; }
+body .page .calendar-legend { font-size: 10px; gap: 10px; margin-top: 13px; padding-top: 12px; }
+body .page .agenda-title { font-size: 19px; line-height: 1.4; }
+body .page .agenda-summary { font-size: 12px; line-height: 1.5; }
+body .page .agenda-empty { padding: 22px 12px; font-size: 13px; }
+body .page .agenda-empty-title { font-size: 16px; }
+body .page .agenda-empty tiga-button { background: #3D5B46; color: #F5E6C8; padding: 10px 18px; }
+body .page .details-entry { height: auto; min-height: 72px; padding: 14px 15px; border-radius: 18px; }
+body .page .details-entry-title { font-size: 16px; line-height: 1.4; }
+body .page .details-entry-note { font-size: 11px; line-height: 1.5; margin-top: 4px; }
+body .page .details-entry-count { font-size: 12px; }
+body .page .today-button { min-height: 36px; font-size: 12px; }
+
+/* Pet information must stay readable on a narrow phone, independently of rpx. */
+body .page .pet-name-text { font-size: 22px; line-height: 1.4; }
+body .page .pet-card-header { box-sizing: border-box; padding: 20px 12px 8px; }
+body .page .camp-new-egg-text, body .page .rarity-badge-text,
+body .page .talent-name, body .page .buff-label-text { font-size: 11px; }
+body .page .title-tag, body .page .pet-attr-tag,
+body .page .stage-tag, body .page .stage-next-tag,
+body .page .xp-pct-text, body .page .bond-name { font-size: 13px; }
+body .page .buff-desc-text, body .page .growth-total-label,
+body .page .xp-hint, body .page .xp-hint-sub, body .page .bond-value,
+body .page .perso-desc { font-size: 11px; color: #BFCDB7; line-height: 1.5; }
+body .page .stage-current-name, body .page .growth-total-value,
+body .page .mood-bubble-text, body .page .perso-name { font-size: 14px; line-height: 1.5; }
+body .page .stage-progress-text { font-size: 12px; }
+body .page .buff-tag-row { gap: 6px; padding: 0 6px; }
+body .page .mood-bubble { max-width: 90%; padding: 9px 14px; }
+
+/* Stable bottom chrome. Native insets reserve the gesture/three-button area. */
+body .tab-bar { height: var(--forest-app-tabbar) !important; padding: 0 !important; box-sizing: border-box; }
+body .tab-bar .tab-item { width: 20%; min-height: 56px; }
+body .tab-bar .tab-content { gap: 5px; }
+body .tab-bar .tab-icon-text { font-size: 24px; }
+body .tab-bar .tab-text { font-size: 11px; line-height: 1.25; }
+body .tab-bar .center-btn { width: 66px !important; height: 66px !important; }
+body .tab-bar .safe-area-bottom { display: none; }
+@media (max-width: 350px) {
+  body .page .page-inner, body .page .pets-inner { padding-left: 12px !important; padding-right: 12px !important; }
+  body .page .calendar-date { font-size: 12px; }
+  body .page .calendar-weekday { font-size: 9px; }
+  body .page .home-quick-meta { display: block; }
+}

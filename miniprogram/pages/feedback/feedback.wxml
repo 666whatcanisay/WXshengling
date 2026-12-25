@@ -66,7 +66,9 @@
     </view>
 
     <!-- 提交按钮 -->
-    <button class="btn-wood submit-btn" bindtap="submitFeedback">🚀 提交反馈</button>
+    <text wx:if="{{storageError}}" class="char-count" bindtap="onShow">{{storageError}}</text>
+    <text wx:if="{{pendingTitle}}" class="char-count">待确认的反馈 · {{pendingTitle}}</text>
+    <button class="btn-wood submit-btn" bindtap="submitFeedback" disabled="{{submitting}}" loading="{{submitting}}">{{pendingTitle ? '继续确认原反馈' : '🚀 提交反馈'}}</button>
   </view>
 
   <!-- 温馨提示卡片 -->

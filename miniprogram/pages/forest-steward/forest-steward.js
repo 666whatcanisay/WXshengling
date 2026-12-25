@@ -2,8 +2,8 @@ const cloudApi = require('../../utils/cloudApi')
 const schedule = require('../../utils/planSchedule')
 const { accountScope } = require('../../utils/userSession')
 const navigation = require('../../utils/aiNavigation').createNavigation(wx, getApp)
-const stewardWorkspace = require('../../utils/stewardWorkspace').createWorkspace({ cloudApi, getApp, navigation })
-const adjustmentWorkspace = require('../../utils/adjustmentWorkspace').createWorkspace({ wx, cloudApi, getApp })
+const stewardWorkspace = require('./lib/stewardWorkspace').createWorkspace({ cloudApi, getApp, navigation })
+const adjustmentWorkspace = require('./lib/adjustmentWorkspace').createWorkspace({ wx, cloudApi, getApp })
 
 const PREFIX = 'forest_steward_workspace_v2:'
 const CLOSED_SECTIONS = { guide: false, run: false, today: false, review: false, coach: false }

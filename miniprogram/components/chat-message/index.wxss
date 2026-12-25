@@ -1,0 +1,2 @@
+:host { display: block; min-width: 0; }
+.chat-message-body { display: block; font: inherit; color: inherit; line-height: 1.65; word-break: break-word; }

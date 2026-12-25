@@ -173,6 +173,10 @@ const cloudApi = {
 
   // ===== 任务 =====
   tasks: (params) => callCloud('app', 'listTasks', params || {}),
+  setTaskTime: (data) => callCloud('app', 'setTaskTime', data),
+  taskSchedules: () => callCloud('app', 'listTaskSchedules'),
+  saveTaskSchedule: (data) => callCloud('app', 'saveTaskSchedule', data),
+  deleteTaskSchedule: (data) => callCloud('app', 'deleteTaskSchedule', data),
   createTask: (data) => callCloud('app', data?.request_id ? 'createTaskOnce' : 'createTask', data),
   taskCheckin: (data) => callCloud('app', 'taskCheckin', data),
   repairGoalDays: (data) => callCloud('app', 'repairGoalDays', data),
@@ -218,6 +222,7 @@ const cloudApi = {
   // ===== AI 时间胶囊 =====
   myCapsules: () => callCloud('app', 'myCapsules'),
   saveCapsule: (data) => callCloud('app', 'saveCapsule', data),
+  saveCapsuleOnce: (data) => callCloud('app', 'saveCapsuleOnce', data),
 
   // ===== 情绪 =====
   emotions: (data) => callCloud('app', 'recordEmotion', data),
@@ -269,6 +274,7 @@ const cloudApi = {
 
   // ===== 反馈 =====
   submitFeedback: (data) => callCloud('app', 'submitFeedback', data),
+  submitFeedbackOnce: (data) => callCloud('app', 'submitFeedbackOnce', data),
 
   // ===== 管理员接口（云端校验权限） =====
   adminDashboard: () => callCloud('app', 'adminDashboard'),

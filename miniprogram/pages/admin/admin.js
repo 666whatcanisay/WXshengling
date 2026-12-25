@@ -1,4 +1,5 @@
 const cloudApi = require('../../utils/cloudApi')
+const { accountScope } = require('../../utils/userSession')
 
 // ===== 工具函数 =====
 function fmtTime(ts) {
@@ -75,14 +76,20 @@ Page({
     petListTotal: 0,
     petPage: 1,
     petPageSize: 20,
+    petListLoading: false,
+    petListError: '',
 
     // 反馈
     feedbackList: [],
+    feedbackLoading: false,
+    feedbackError: '',
+    feedbackBusyId: '',
     fbTypeFilter: 'all',
     fbTypeFilters: [
       { label: '全部', value: 'all' },
       { label: '建议', value: 'suggestion' },
       { label: 'Bug', value: 'bug' },
+      { label: '内容', value: 'content' },
       { label: '其他', value: 'other' },
     ],
 
@@ -116,27 +123,56 @@ Page({
     this.loadAdminData()
   },
 
+  onShow() {
+    if (!this.ownsAdminSession(this._adminSession)) return this.loadAdminData()
+  },
+
+  onUnload() { this._adminSession = null },
+
+  ownsAdminSession(session) {
+    const global = getApp().globalData
+    return !!session && this._adminSession === session && session.user === global.userInfo && session.scope === accountScope(global)
+  },
+
   // ========== 核心数据加载 ==========
   async loadAdminData() {
+    const global = getApp().globalData
+    const scope = accountScope(global)
+    if (!this.ownsAdminSession(this._adminSession)) {
+      this._adminSession = scope ? { scope, user: global.userInfo } : null
+      this._feedbackAction = null
+      this._petEdit = null
+      this._petPageRequested = 1
+      this.setData({ feedbackList: [], feedbackBusyId: '', feedbackLoading: false, feedbackError: '', fbTypeFilter: 'all',
+        petList: [], petListTotal: 0, petPage: 1, petListLoading: false, petListError: '', showPetEditModal: false,
+        editPetId: '', savingPet: false })
+    }
+    const session = this._adminSession
+    const read = this._dashboardRead = {}
+    const current = () => this._dashboardRead === read && this.ownsAdminSession(session)
     this.setData({ loading: true, isAdmin: false, adminLoadError: '' })
+    if (!session) {
+      this.setData({ loading: false, adminLoadError: '请先登录' })
+      return false
+    }
     try {
       const res = await cloudApi.adminDashboard()
+      if (!current()) return false
       if (!res?.stats) throw new Error('未收到有效的管理数据')
       this.setData({
         isAdmin: true,
         stats: res.stats,
         totalPlatformXpText: formatXp(res.stats.totalPlatformXp),
         recentUsers: (res.recentUsers || []).map(u => ({ ...u, created_atStr: fmtTime(u.created_at) })),
-        feedbackList: (res.pendingFeedbacks || []).map(f => ({ ...f, created_at_str: fmtTime(f.created_at) })),
       })
-      await Promise.all([this.loadUserList(1), this.loadPetList(1), this.loadFeedbacks('all')])
-      return true
+      await Promise.all([this.loadUserList(1), this.loadPetList(1), this.loadFeedbacks()])
+      return current()
     } catch (err) {
-      const message = typeof err === 'string' ? err : err.message
-      if (message !== '无管理员权限') this.setData({ adminLoadError: message || '无法加载管理数据' })
+      const message = typeof err === 'string' ? err : err?.message
+      if (current() && message !== '无管理员权限') this.setData({ adminLoadError: message || '无法加载管理数据' })
       return false
     } finally {
-      this.setData({ loading: false })
+      if (current()) this.setData({ loading: false })
     }
   },
 
@@ -284,11 +320,18 @@ Page({
 
   // ========== 宠物管理 ==========
   async loadPetList(page) {
+    const session = this._adminSession
+    if (!this.data.isAdmin || !this.ownsAdminSession(session)) return
+    const request = this._petListRead = {}
+    const current = () => this._petListRead === request && this.ownsAdminSession(session) && this.data.isAdmin
+    this._petPageRequested = page
+    this.setData({ petListLoading: true, petListError: '' })
     try {
       const res = await cloudApi.adminListPets({ page, pageSize: this.data.petPageSize })
-      if (res.code === -1) return
+      if (!current()) return
+      if (!Array.isArray(res?.list)) throw new Error('未收到有效的宠物列表')
       this.setData({
-        petList: (res.list || []).map(pet => {
+        petList: res.list.map(pet => {
           const stage = STAGE_MAP[pet.stage] || STAGE_MAP.EGG
           const mood = pet.mood || pet.status
           return { ...pet, stageEmoji: stage.emoji, stageLabel: stage.label, moodLabel: MOOD_MAP[mood] || '平静' }
@@ -297,19 +340,23 @@ Page({
         petPage: page,
       })
     } catch (err) {
-      console.error('[Admin] 宠物列表失败:', err)
+      if (current()) this.setData({ petListError: (typeof err === 'string' ? err : err?.message) || '宠物列表读取失败' })
+    } finally {
+      if (current()) this.setData({ petListLoading: false })
     }
   },
-  prevPetPage() { if (this.data.petPage > 1) this.loadPetList(this.data.petPage - 1) },
+  retryPetList() { return this.loadPetList(this._petPageRequested || this.data.petPage) },
+  prevPetPage() { if (!this.data.petListLoading && this.data.petPage > 1) return this.loadPetList(this.data.petPage - 1) },
   nextPetPage() {
-    if (this.data.petPage * this.data.petPageSize < this.data.petListTotal) this.loadPetList(this.data.petPage + 1)
+    if (!this.data.petListLoading && this.data.petPage * this.data.petPageSize < this.data.petListTotal) return this.loadPetList(this.data.petPage + 1)
   },
 
   // 编辑宠物弹窗
   editPetStage(e) {
+    const session = this._adminSession
     const id = e.currentTarget.dataset.id
     const pet = this.data.petList.find(p => p.id === id)
-    if (!pet || pet.deleted_at || this.data.savingPet) return
+    if (!this.data.isAdmin || !this.ownsAdminSession(session) || !pet || pet.deleted_at || this._petEdit) return
 
     const hatched = pet.is_hatched ?? pet.stage !== 'EGG'
     const stageKeys = hatched ? STAGE_KEYS.slice(1) : STAGE_KEYS.slice(0, 1)
@@ -327,10 +374,13 @@ Page({
       editPetExp: pet.experience || 0,
       editPetMoodIdx: selectedMoodIdx,
     })
-    this._petEditStart = { stage: stageKeys[stageIdx], mood: MOOD_KEYS[selectedMoodIdx], level: pet.level || 1, experience: pet.experience || 0 }
+    this._petEdit = { session, id, start: { stage: stageKeys[stageIdx], mood: MOOD_KEYS[selectedMoodIdx],
+      level: pet.level || 1, experience: pet.experience || 0 } }
   },
   closePetModal() {
-    if (!this.data.savingPet) this.setData({ showPetEditModal: false })
+    if (this.data.savingPet) return
+    this._petEdit = null
+    this.setData({ showPetEditModal: false, editPetId: '' })
   },
 
   onPetStageChange(e) { this.setData({ editPetStageIdx: parseInt(e.detail.value) }) },
@@ -339,75 +389,87 @@ Page({
   onPetMoodChange(e) { this.setData({ editPetMoodIdx: parseInt(e.detail.value) }) },
 
   async savePetEdit() {
-    if (this.data.savingPet || !this._petEditStart) return
-    const { editPetId, editPetStageKeys, editPetStageIdx, editPetMoodIdx, editPetLevel, editPetExp } = this.data
+    const edit = this._petEdit
+    const current = () => this._petEdit === edit && this.ownsAdminSession(edit.session)
+    if (!edit || this.data.savingPet || !this.data.isAdmin || !current()) return
+    const { editPetStageKeys, editPetStageIdx, editPetMoodIdx, editPetLevel, editPetExp } = this.data
     const fields = { stage: editPetStageKeys[editPetStageIdx], mood: MOOD_KEYS[editPetMoodIdx],
       level: Math.min(99, Math.max(1, editPetLevel)), experience: Math.max(0, editPetExp) }
-    const changes = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== undefined && value !== this._petEditStart[key]))
+    const changes = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== undefined && value !== edit.start[key]))
     if (!Object.keys(changes).length) return this.closePetModal()
     try {
       this.setData({ savingPet: true })
-      const receipt = await cloudApi.adminEditPet({ petId: editPetId, ...changes })
-      if (!receipt?.success) throw new Error('保存结果未确认')
-      this.setData({ savingPet: false, showPetEditModal: false })
-      wx.showToast({ title: '保存成功', icon: 'success' })
-      this.loadPetList(this.data.petPage)
-    } catch (err) {
+      const receipt = await cloudApi.adminEditPet({ petId: edit.id, ...changes })
+      if (!current()) return
+      if (receipt?.success !== true || receipt.petId !== edit.id) throw new Error('保存结果未确认')
       this.setData({ savingPet: false })
-      wx.showToast({ title: typeof err === 'string' ? err : err.message || '保存失败', icon: 'none' })
+      this.closePetModal()
+      wx.showToast({ title: '保存成功', icon: 'success' })
+      await this.loadPetList(this.data.petPage)
+    } catch (err) {
+      if (current()) wx.showToast({ title: (typeof err === 'string' ? err : err?.message) || '保存失败', icon: 'none' })
+    } finally {
+      if (current()) this.setData({ savingPet: false })
     }
   },
 
   // ========== 反馈审核 ==========
-  async loadFeedbacks(type) {
+  async loadFeedbacks(type = this.data.fbTypeFilter) {
+    const session = this._adminSession
+    if (!this.data.isAdmin || !this.ownsAdminSession(session)) return
+    const filter = typeof type === 'string' ? type : this.data.fbTypeFilter
+    const read = this._feedbackRead = {}
+    const current = () => this._feedbackRead === read && this.ownsAdminSession(session) && this.data.isAdmin
+    this.setData({ fbTypeFilter: filter, feedbackList: [], feedbackLoading: true, feedbackError: '' })
     try {
-      const params = type && type !== 'all' ? { type, limit: 100 } : { limit: 100 }
-      const res = await cloudApi.adminListFeedbacks(params)
-      if (Array.isArray(res)) {
-        this.setData({ feedbackList: res.map(f => ({ ...f, created_at_str: fmtTime(f.created_at) })) })
+      const result = await cloudApi.adminListFeedbacks({ type: filter, limit: 100 })
+      if (!current()) return
+      if (!Array.isArray(result)) throw new Error('反馈列表无效')
+      this.setData({ feedbackList: result.map(row => ({ ...row, created_at_str: fmtTime(row.created_at) })) })
+    } catch (error) {
+      if (current()) this.setData({ feedbackError: (typeof error === 'string' ? error : error?.message) || '反馈读取失败' })
+    } finally {
+      if (current()) this.setData({ feedbackLoading: false })
+    }
+  },
+
+  onFbTypeFilter(e) { return this.loadFeedbacks(e.currentTarget.dataset.value) },
+  resolveFeedback(e) { return this.changeFeedback(e.currentTarget.dataset.id, false) },
+  deleteFeedback(e) { return this.changeFeedback(e.currentTarget.dataset.id, true) },
+
+  async changeFeedback(fbId, remove) {
+    const session = this._adminSession
+    const filter = this.data.fbTypeFilter
+    const row = this.data.feedbackList.find(item => item._id === fbId)
+    if (!this.data.isAdmin || !this.ownsAdminSession(session) || !row || (!remove && row.resolved) || this._feedbackAction) return
+    const action = this._feedbackAction = {}
+    this.setData({ feedbackBusyId: fbId })
+    const current = () => this.ownsAdminSession(session) && this._feedbackAction === action && this.data.isAdmin
+    try {
+      const confirmed = await new Promise(resolve => wx.showModal({
+        title: remove ? '删除反馈' : '标记已处理',
+        content: remove ? '确定删除此反馈吗？（不可恢复）' : '确定将此反馈标记为已处理？',
+        ...(remove && { confirmColor: '#c0392b' }),
+        success: result => resolve(result.confirm),
+        fail: () => resolve(false),
+      }))
+      if (!confirmed || !current() || this.data.fbTypeFilter !== filter ||
+          !this.data.feedbackList.some(item => item._id === fbId)) return
+      const receipt = await (remove ? cloudApi.adminDeleteFeedback(fbId) : cloudApi.adminResolveFeedback({ fbId }))
+      if (!current()) return
+      if (receipt?.success !== true || receipt.fbId !== fbId) throw new Error('操作结果待确认，请刷新反馈列表')
+      if (remove && receipt.already_deleted !== true && Number.isFinite(this.data.stats.totalFeedbacks)) {
+        this.setData({ 'stats.totalFeedbacks': Math.max(0, this.data.stats.totalFeedbacks - 1) })
       }
-    } catch (err) {
-      console.error('[Admin] 反馈列表失败:', err)
-    }
-  },
-
-  onFbTypeFilter(e) {
-    const val = e.currentTarget.dataset.value
-    this.setData({ fbTypeFilter: val })
-    this.loadFeedbacks(val)
-  },
-
-  async resolveFeedback(e) {
-    const fbId = e.currentTarget.dataset.id
-    const ok = await new Promise(resolve => {
-      wx.showModal({ title: '标记已处理', content: '确定将此反馈标记为已处理？', success: r => resolve(r.confirm) })
-    })
-    if (!ok) return
-
-    try {
-      await cloudApi.adminResolveFeedback({ fbId })
-      wx.showToast({ title: '已标记', icon: 'success' })
-      this.loadFeedbacks(this.data.fbTypeFilter)
-    } catch (err) {
-      wx.showToast({ title: '操作失败', icon: 'none' })
-    }
-  },
-
-  async deleteFeedback(e) {
-    const fbId = e.currentTarget.dataset.id
-    const ok = await new Promise(resolve => {
-      wx.showModal({ title: '删除反馈', content: '确定删除此反馈吗？（不可恢复）', confirmColor: '#c0392b', success: r => resolve(r.confirm) })
-    })
-    if (!ok) return
-
-    try {
-      await cloudApi.adminDeleteFeedback(fbId)
-      wx.showToast({ title: '已删除', icon: 'success' })
-      this.loadFeedbacks(this.data.fbTypeFilter)
-      // 更新统计
-      this.setData({ 'stats.totalFeedbacks': Math.max(0, (this.data.stats.totalFeedbacks || 1) - 1) })
-    } catch (err) {
-      wx.showToast({ title: '删除失败', icon: 'none' })
+      wx.showToast({ title: remove ? (receipt.already_deleted ? '该反馈已不存在' : '已删除') : '已标记', icon: 'success' })
+      await this.loadFeedbacks()
+    } catch (error) {
+      if (current()) wx.showToast({ title: (typeof error === 'string' ? error : error?.message) || '操作未确认', icon: 'none' })
+    } finally {
+      if (this._feedbackAction === action) {
+        this._feedbackAction = null
+        if (this.ownsAdminSession(session)) this.setData({ feedbackBusyId: '' })
+      }
     }
   },
 
