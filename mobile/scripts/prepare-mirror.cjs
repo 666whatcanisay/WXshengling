@@ -78,7 +78,8 @@ fs.writeFileSync(tabTemplate, fs.readFileSync(tabTemplate, 'utf8').replace("{{it
 // Mor batches mounted setData calls. Rebuilding before its callback reads the
 // previous date and silently resets the selection to today. Keep WeChat intact.
 const goalsScript = path.join(target, 'pages/goals/goals.js');
-let goalsCode = fs.readFileSync(goalsScript, 'utf8');
+// Git on Windows may have checked out CRLF. Normalize only the generated copy.
+let goalsCode = fs.readFileSync(goalsScript, 'utf8').replace(/\r\n/g, '\n');
 for (const [before, after] of [
   ['this.setData({ calendarDate: e.currentTarget.dataset.date });\n    this.rebuildWeek();',
    'this.setData({ calendarDate: e.currentTarget.dataset.date }, () => this.rebuildWeek());'],

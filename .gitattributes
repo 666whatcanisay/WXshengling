@@ -1,0 +1,6 @@
+# tools/build-steward.cjs hashes these files byte-for-byte, including line endings.
+/agents/forest-steward/src/index.ts text eol=lf
+/agents/forest-steward/package.json text eol=lf
+/agents/forest-steward/package-lock.json text eol=lf
+/agents/forest-steward/tsconfig.json text eol=lf
+/cloudfunctions/app/lib/stewardGraph.cjs text eol=lf
